@@ -28,6 +28,10 @@ EXPORTED_RUNTIME = "['ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesU
 
 # Core Redis source files for WASM
 REDIS_WASM_SRCS = wasm/src/redis-wasm-core.c \
+                  wasm/src/wasm-hash-ops.c \
+                  wasm/src/wasm-list-ops.c \
+                  wasm/src/wasm-set-ops.c \
+                  wasm/src/wasm-zset-ops.c \
                   wasm/src/wasm-networking.c \
                   wasm/src/wasm-event-loop.c \
                   src/dict.c src/sds.c src/adlist.c src/quicklist.c src/listpack.c \

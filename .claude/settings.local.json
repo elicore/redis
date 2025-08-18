@@ -18,7 +18,10 @@
       "Bash(timeout:*)",
       "Bash(npm test)",
       "Bash(find:*)",
-      "Bash(rm:*)"
+      "Bash(rm:*)",
+      "Bash(chmod:*)",
+      "Bash(cp:*)",
+      "Bash(echo:*)"
     ],
     "deny": [],
     "ask": [],
