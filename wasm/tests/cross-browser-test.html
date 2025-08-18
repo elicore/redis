@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Redis WASM Cross-Browser Test</title>
+    <style>
+        body { 
+            font-family: Arial, sans-serif; 
+            margin: 20px; 
+            background-color: #f5f5f5; 
+        }
+        .container { 
+            max-width: 800px; 
+            margin: 0 auto; 
+            background: white; 
+            padding: 20px; 
+            border-radius: 8px; 
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1); 
+        }
+        .test-result { 
+            padding: 10px; 
+            margin: 5px 0; 
+            border-radius: 4px; 
+        }
+        .test-pass { 
+            background-color: #d4edda; 
+            color: #155724; 
+            border: 1px solid #c3e6cb; 
+        }
+        .test-fail { 
+            background-color: #f8d7da; 
+            color: #721c24; 
+            border: 1px solid #f5c6cb; 
+        }
+        .test-pending { 
+            background-color: #fff3cd; 
+            color: #856404; 
+            border: 1px solid #ffeaa7; 
+        }
+        #results { 
+            margin-top: 20px; 
+        }
+        button { 
+            background-color: #007bff; 
+            color: white; 
+            border: none; 
+            padding: 10px 20px; 
+            border-radius: 4px; 
+            cursor: pointer; 
+            font-size: 16px; 
+        }
+        button:hover { 
+            background-color: #0056b3; 
+        }
+        button:disabled { 
+            background-color: #6c757d; 
+            cursor: not-allowed; 
+        }
+        .browser-info {
+            background-color: #e9ecef;
+            padding: 10px;
+            border-radius: 4px;
+            margin-bottom: 20px;
+        }
+        .stats {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #f8f9fa;
+            border-radius: 4px;
+        }
+        .stat {
+            text-align: center;
+        }
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #007bff;
+        }
+        .stat-label {
+            font-size: 12px;
+            color: #6c757d;
+            text-transform: uppercase;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🧪 Redis WASM Cross-Browser Test Suite</h1>
+        
+        <div class="browser-info" id="browserInfo">
+            <strong>Browser Information:</strong> <span id="userAgent"></span><br>
+            <strong>WebAssembly Support:</strong> <span id="wasmSupport"></span><br>
+            <strong>Performance API:</strong> <span id="perfSupport"></span>
+        </div>
+        
+        <p>This test suite validates Redis WASM functionality across different browsers and environments.</p>
+        
+        <button id="runTests" onclick="runAllTests()">Run All Tests</button>
+        <button id="clearResults" onclick="clearResults()">Clear Results</button>
+        
+        <div id="results"></div>
+        
+        <div class="stats" id="stats" style="display: none;">
+            <div class="stat">
+                <div class="stat-value" id="passedCount">0</div>
+                <div class="stat-label">Passed</div>
+            </div>
+            <div class="stat">
+                <div class="stat-value" id="failedCount">0</div>
+                <div class="stat-label">Failed</div>
+            </div>
+            <div class="stat">
+                <div class="stat-value" id="totalTime">0</div>
+                <div class="stat-label">Time (ms)</div>
+            </div>
+            <div class="stat">
+                <div class="stat-value" id="memoryUsage">0</div>
+                <div class="stat-label">Memory (KB)</div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        let testResults = [];
+        let startTime = 0;
+        let redis = null;
+
+        // Initialize browser information
+        function initBrowserInfo() {
+            document.getElementById('userAgent').textContent = navigator.userAgent;
+            document.getElementById('wasmSupport').textContent = typeof WebAssembly === 'object' ? '✅ Supported' : '❌ Not Supported';
+            document.getElementById('perfSupport').textContent = typeof performance !== 'undefined' ? '✅ Supported' : '❌ Not Supported';
+        }
+
+        // Test framework
+        class BrowserTestRunner {
+            constructor() {
+                this.tests = [];
+                this.results = [];
+                this.passed = 0;
+                this.failed = 0;
+            }
+
+            addTest(name, testFn) {
+                this.tests.push({ name, testFn });
+            }
+
+            async runAll() {
+                this.results = [];
+                this.passed = 0;
+                this.failed = 0;
+                startTime = performance.now();
+
+                this.updateResults();
+                
+                for (const test of this.tests) {
+                    await this.runTest(test);
+                }
+
+                this.updateStats();
+            }
+
+            async runTest(test) {
+                const resultDiv = this.addTestResult(test.name, 'pending', 'Running...');
+                
+                try {
+                    const startTime = performance.now();
+                    await test.testFn();
+                    const endTime = performance.now();
+                    
+                    this.updateTestResult(resultDiv, 'pass', `✅ Passed (${(endTime - startTime).toFixed(2)}ms)`);
+                    this.passed++;
+                } catch (error) {
+                    this.updateTestResult(resultDiv, 'fail', `❌ Failed: ${error.message}`);
+                    this.failed++;
+                    console.error(`Test failed: ${test.name}`, error);
+                }
+            }
+
+            addTestResult(name, status, message) {
+                const resultsDiv = document.getElementById('results');
+                const testDiv = document.createElement('div');
+                testDiv.className = `test-result test-${status}`;
+                testDiv.innerHTML = `<strong>${name}:</strong> ${message}`;
+                resultsDiv.appendChild(testDiv);
+                return testDiv;
+            }
+
+            updateTestResult(testDiv, status, message) {
+                testDiv.className = `test-result test-${status}`;
+                testDiv.innerHTML = testDiv.innerHTML.split(':')[0] + ': ' + message;
+            }
+
+            updateResults() {
+                // Show stats
+                document.getElementById('stats').style.display = 'flex';
+            }
+
+            updateStats() {
+                const endTime = performance.now();
+                const totalTime = endTime - startTime;
+                
+                document.getElementById('passedCount').textContent = this.passed;
+                document.getElementById('failedCount').textContent = this.failed;
+                document.getElementById('totalTime').textContent = totalTime.toFixed(0);
+                
+                if (redis) {
+                    const stats = redis.getStats();
+                    document.getElementById('memoryUsage').textContent = (stats.memoryUsage / 1024).toFixed(1);
+                }
+            }
+        }
+
+        const runner = new BrowserTestRunner();
+
+        // Test 1: WebAssembly Support
+        runner.addTest('WebAssembly Support', async () => {
+            if (typeof WebAssembly !== 'object') {
+                throw new Error('WebAssembly is not supported in this browser');
+            }
+            
+            if (!WebAssembly.instantiate) {
+                throw new Error('WebAssembly.instantiate is not available');
+            }
+        });
+
+        // Test 2: Redis WASM Module Loading
+        runner.addTest('Redis WASM Module Loading', async () => {
+            // Try to load the Redis WASM module
+            try {
+                const RedisModule = await import('../build/redis.js');
+                const redisFactory = RedisModule.default;
+                
+                if (typeof redisFactory !== 'function') {
+                    throw new Error('Redis module factory is not a function');
+                }
+                
+                // Initialize the module
+                const wasmModule = await redisFactory();
+                
+                if (!wasmModule._redis_init) {
+                    throw new Error('Redis init function not found in WASM module');
+                }
+                
+                window.redisWasmModule = wasmModule; // Store for other tests
+                
+            } catch (error) {
+                throw new Error(`Failed to load Redis WASM module: ${error.message}`);
+            }
+        });
+
+        // Test 3: Redis Initialization
+        runner.addTest('Redis Initialization', async () => {
+            if (!window.redisWasmModule) {
+                throw new Error('Redis WASM module not loaded');
+            }
+            
+            const result = window.redisWasmModule._redis_init();
+            if (result !== 0) {
+                throw new Error(`Redis initialization failed with code: ${result}`);
+            }
+        });
+
+        // Test 4: Memory Management
+        runner.addTest('Memory Management', async () => {
+            if (!window.redisWasmModule) {
+                throw new Error('Redis WASM module not loaded');
+            }
+            
+            const memoryUsage = window.redisWasmModule._redis_memory_usage();
+            if (memoryUsage <= 0) {
+                throw new Error(`Invalid memory usage: ${memoryUsage}`);
+            }
+            
+            if (memoryUsage > 100 * 1024 * 1024) { // 100MB threshold
+                throw new Error(`Memory usage too high: ${memoryUsage} bytes`);
+            }
+        });
+
+        // Test 5: Basic Command Execution
+        runner.addTest('Basic Command Execution', async () => {
+            if (!window.redisWasmModule) {
+                throw new Error('Redis WASM module not loaded');
+            }
+            
+            // Try to execute a simple command
+            const cmdPtr = window.redisWasmModule.stringToUTF8('PING', null, null);
+            try {
+                const resultPtr = window.redisWasmModule._redis_command(cmdPtr);
+                const result = window.redisWasmModule.UTF8ToString(resultPtr);
+                
+                // Free the allocated memory
+                window.redisWasmModule._free(resultPtr);
+                
+                if (!result || result.length === 0) {
+                    throw new Error('Command returned empty result');
+                }
+                
+            } finally {
+                window.redisWasmModule._free(cmdPtr);
+            }
+        });
+
+        // Test 6: Performance Baseline
+        runner.addTest('Performance Baseline', async () => {
+            if (!window.redisWasmModule) {
+                throw new Error('Redis WASM module not loaded');
+            }
+            
+            const iterations = 100;
+            const commands = [];
+            
+            // Prepare commands
+            for (let i = 0; i < iterations; i++) {
+                const cmd = `SET test_key_${i} test_value_${i}`;
+                commands.push(window.redisWasmModule.stringToUTF8(cmd, null, null));
+            }
+            
+            try {
+                const startTime = performance.now();
+                
+                for (const cmdPtr of commands) {
+                    const resultPtr = window.redisWasmModule._redis_command(cmdPtr);
+                    window.redisWasmModule._free(resultPtr);
+                }
+                
+                const endTime = performance.now();
+                const totalTime = endTime - startTime;
+                const opsPerSecond = (iterations * 1000) / totalTime;
+                
+                if (opsPerSecond < 1000) { // Minimum performance threshold
+                    throw new Error(`Performance too low: ${opsPerSecond.toFixed(0)} ops/sec`);
+                }
+                
+                console.log(`Performance: ${opsPerSecond.toFixed(0)} ops/sec`);
+                
+            } finally {
+                // Clean up
+                for (const cmdPtr of commands) {
+                    window.redisWasmModule._free(cmdPtr);
+                }
+            }
+        });
+
+        // Test 7: Browser Feature Detection
+        runner.addTest('Browser Feature Detection', async () => {
+            const features = {
+                localStorage: typeof localStorage !== 'undefined',
+                sessionStorage: typeof sessionStorage !== 'undefined',
+                indexedDB: typeof indexedDB !== 'undefined',
+                webWorkers: typeof Worker !== 'undefined',
+                sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
+                atomics: typeof Atomics !== 'undefined'
+            };
+            
+            // Check that basic features are available
+            if (!features.localStorage) {
+                console.warn('localStorage not available - persistence may not work');
+            }
+            
+            if (!features.webWorkers) {
+                console.warn('Web Workers not available - background processing may not work');
+            }
+            
+            // Log features for debugging
+            console.log('Browser features:', features);
+        });
+
+        // Test 8: Memory Leak Detection
+        runner.addTest('Memory Leak Detection', async () => {
+            if (!window.redisWasmModule) {
+                throw new Error('Redis WASM module not loaded');
+            }
+            
+            const initialMemory = window.redisWasmModule._redis_memory_usage();
+            
+            // Perform a series of operations
+            for (let i = 0; i < 50; i++) {
+                const setCmd = window.redisWasmModule.stringToUTF8(`SET leak_test_${i} value_${i}`, null, null);
+                const getCmd = window.redisWasmModule.stringToUTF8(`GET leak_test_${i}`, null, null);
+                const delCmd = window.redisWasmModule.stringToUTF8(`DEL leak_test_${i}`, null, null);
+                
+                try {
+                    const setResult = window.redisWasmModule._redis_command(setCmd);
+                    const getResult = window.redisWasmModule._redis_command(getCmd);
+                    const delResult = window.redisWasmModule._redis_command(delCmd);
+                    
+                    window.redisWasmModule._free(setResult);
+                    window.redisWasmModule._free(getResult);
+                    window.redisWasmModule._free(delResult);
+                } finally {
+                    window.redisWasmModule._free(setCmd);
+                    window.redisWasmModule._free(getCmd);
+                    window.redisWasmModule._free(delCmd);
+                }
+            }
+            
+            const finalMemory = window.redisWasmModule._redis_memory_usage();
+            const memoryIncrease = finalMemory - initialMemory;
+            
+            // Allow for some memory increase, but detect significant leaks
+            if (memoryIncrease > 10000) { // 10KB threshold
+                console.warn(`Potential memory leak detected: ${memoryIncrease} bytes increase`);
+            }
+        });
+
+        // Global functions
+        window.runAllTests = async function() {
+            const runButton = document.getElementById('runTests');
+            runButton.disabled = true;
+            runButton.textContent = 'Running Tests...';
+            
+            try {
+                await runner.runAll();
+            } finally {
+                runButton.disabled = false;
+                runButton.textContent = 'Run All Tests';
+            }
+        };
+
+        window.clearResults = function() {
+            document.getElementById('results').innerHTML = '';
+            document.getElementById('stats').style.display = 'none';
+        };
+
+        // Initialize when page loads
+        document.addEventListener('DOMContentLoaded', () => {
+            initBrowserInfo();
+        });
+    </script>
+</body>
+</html>

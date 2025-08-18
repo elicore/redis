@@ -1,0 +1,82 @@
+# Redis WASM Build Configuration
+EMCC = emcc
+EMXX = em++
+
+# WASM-specific flags
+WASM_CFLAGS = -DREDIS_WASM=1 -DNO_DAEMONIZE=1 -DNO_SENTINEL=1 -DNO_CLUSTER=1 \
+              -DNO_REPLICATION=1 -DNO_AOF=1 -DNO_RDB=1 -DHAVE_BACKTRACE=0 \
+              -DHAVE_SETPROCTITLE=0 -D__USE_XOPEN2K8=1 -DCONFIG_DEFAULT_DBNUM=1 \
+              -DNO_LUA=1 -DUSE_SCRIPT=0 -DNO_SCRIPT=1 \
+              -U_BSD_SOURCE -U_XOPEN_SOURCE -UCONFIG_BINDADDR_MAX \
+              -DCONFIG_BINDADDR_MAX=1 -D_POSIX_C_SOURCE=200809L \
+              -DHAVE_EPOLL=0 -DHAVE_KQUEUE=0 -DHAVE_EVPORT=0 \
+              -DNO_SIGNALS=1 -DNO_SETRLIMIT=1 -DNO_SYSLOG=1
+
+# Emscripten compilation flags
+EMCC_FLAGS = -O2 -s WASM=1 -s MODULARIZE=1 -s EXPORT_ES6=1 \
+             -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=33554432 -s MAXIMUM_MEMORY=2147483648 \
+             -s STACK_SIZE=1048576 -s NO_EXIT_RUNTIME=1 -s ASSERTIONS=0 \
+             -s ERROR_ON_UNDEFINED_SYMBOLS=0 -s DISABLE_EXCEPTION_CATCHING=1 \
+             -s WARN_UNALIGNED=1 -s ENVIRONMENT=web,worker,node
+
+# Exported functions
+EXPORTED_FUNCTIONS = "['_redis_init','_redis_command','_redis_cleanup','_redis_memory_usage', \
+                      '_redis_export_db','_redis_import_db','_redis_set_callback','_malloc','_free']"
+
+# Exported runtime methods
+EXPORTED_RUNTIME = "['ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','setValue','getValue','writeArrayToMemory']"
+
+# Core Redis source files for WASM
+REDIS_WASM_SRCS = wasm/src/redis-wasm-core.c \
+                  wasm/src/wasm-networking.c \
+                  wasm/src/wasm-event-loop.c \
+                  src/dict.c src/sds.c src/adlist.c src/quicklist.c src/listpack.c \
+                  src/intset.c src/rax.c src/ziplist.c src/zipmap.c \
+                  src/t_string.c src/t_list.c src/t_set.c src/t_hash.c \
+                  src/t_zset.c src/commands.c src/object.c \
+                  src/db.c src/multi.c src/zmalloc.c src/evict.c \
+                  src/expire.c src/util.c src/crc16.c src/sha1.c \
+                  src/endianconv.c src/resp_parser.c src/sort.c \
+                  src/bitops.c src/hyperloglog.c src/geo.c src/geohash.c \
+                  src/geohash_helper.c src/pqsort.c src/sparkline.c \
+                  src/crc64.c src/monotonic.c src/crcspeed.c \
+                  src/lzf_c.c src/lzf_d.c src/rand.c src/mt19937-64.c \
+                  src/kvstore.c src/acl.c src/server.c src/ebuckets.c \
+                  src/networking.c src/siphash.c
+
+REDIS_WASM_OBJS = $(REDIS_WASM_SRCS:.c=.wasm.o)
+
+# Include directories (WASM config first to override defaults)
+INCLUDES = -I./wasm/src -I./src
+
+# Default target
+all: wasm/build/redis.js
+
+# Compile individual object files
+%.wasm.o: %.c
+	$(EMCC) $(WASM_CFLAGS) $(INCLUDES) -include wasm/src/redis-wasm-config.h -c $< -o $@
+
+# Link WASM module
+wasm/build/redis.js: $(REDIS_WASM_OBJS)
+	@mkdir -p wasm/build
+	$(EMCC) $(EMCC_FLAGS) \
+		-s EXPORTED_FUNCTIONS=$(EXPORTED_FUNCTIONS) \
+		-s EXPORTED_RUNTIME_METHODS=$(EXPORTED_RUNTIME) \
+		--pre-js wasm/js/redis-pre.js \
+		--post-js wasm/js/redis-post.js \
+		-o $@ $(REDIS_WASM_OBJS)
+
+# Clean build artifacts
+clean:
+	rm -f $(REDIS_WASM_OBJS)
+	rm -rf wasm/build/*
+
+# Test build
+test: wasm/build/redis.js
+	node wasm/tests/basic-test.js
+
+# Debug build with assertions and debug info
+debug: EMCC_FLAGS += -s ASSERTIONS=1 -s SAFE_HEAP=1 -g
+debug: wasm/build/redis.js
+
+.PHONY: all clean test debug
