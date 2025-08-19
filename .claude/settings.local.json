@@ -21,10 +21,15 @@
       "Bash(rm:*)",
       "Bash(chmod:*)",
       "Bash(cp:*)",
-      "Bash(echo:*)"
+      "Bash(echo:*)",
+      "mcp__redis-memory-server__create_long_term_memories",
+      "mcp__redis-memory-server__search_long_term_memory",
+      "mcp__filesystem__edit_file",
+      "Bash(sed:*)"
     ],
     "deny": [],
     "ask": [],
     "defaultMode": "acceptEdits"
-  }
+  },
+  "outputStyle": "default"
 }

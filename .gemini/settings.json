@@ -1,0 +1,14 @@
+{
+  "contextFileName": [
+    "agents/js-wasm-integration-specialist.md",
+    "agents/memory-management-specialist.md",
+    "agents/package-management-specialist.md",
+    "agents/protocol-integration-specialist.md",
+    "agents/redis-core-engine.md",
+    "agents/testing-framework-specialist.md",
+    "agents/wasm-build-specialist.md"
+  ],
+  "checkpointing": {
+    "enabled": true
+  }
+}
