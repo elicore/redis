@@ -1,0 +1,1 @@
+../../.claude/agents/package-management-specialist.md

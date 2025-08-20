@@ -1,0 +1,1 @@
+../../.claude/agents/js-wasm-integration-specialist.md
