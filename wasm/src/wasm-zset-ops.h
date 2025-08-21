@@ -63,14 +63,6 @@ void wasm_zrangeResultHandlerInit(zrange_result_handler *handler, client *client
 void wasm_zrangeResultHandlerScoreEmissionEnable(zrange_result_handler *handler);
 void wasm_safe_generic_zrange_by_rank_command(zrange_result_handler *handler, robj *zobj, long start, long end, int withscores, int reverse);
 
-/* WASM-safe sorted set command implementations */
-void wasm_safe_zadd_command(client *c);
-void wasm_safe_zincrby_command(client *c);
-void wasm_safe_zrem_command(client *c);
-void wasm_safe_zcard_command(client *c);
-void wasm_safe_zscore_command(client *c);
-void wasm_safe_zrank_command(client *c);
-void wasm_safe_zrevrank_command(client *c);
-void wasm_safe_zrange_command(client *c);
+/* Custom command implementations removed - using original Redis commands instead */
 
 #endif /* WASM_ZSET_OPS_H */

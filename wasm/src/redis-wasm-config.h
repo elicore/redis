@@ -17,13 +17,15 @@
 #define USE_SCRIPT 0
 #define NO_SCRIPT 1
 
-/* Prevent macro redefinition warnings */
+/* Prevent macro redefinition warnings by undefining before including any Redis headers */
 #ifdef _BSD_SOURCE
 #undef _BSD_SOURCE
 #endif
 #ifdef _XOPEN_SOURCE
 #undef _XOPEN_SOURCE
 #endif
+
+/* Note: These will be redefined after Redis headers are processed */
 #ifdef CONFIG_BINDADDR_MAX
 #undef CONFIG_BINDADDR_MAX
 #endif
@@ -78,6 +80,29 @@ struct timezone {
 };
 #endif
 
+/* WASM-specific compatibility defines for missing structure members */
+/* These members don't exist in current Redis but WASM code expects them */
+#define REDIS_WASM_STRUCT_COMPAT 1
+
+/* Forward declarations for compatibility */
+struct redisDb;
+struct client;
+
+/* Compatibility macros for missing redisDb members */
+#define WASM_DB_DEFRAG_LATER_FIELD(db) ((list*)NULL)
+#define WASM_DB_DICT_PENDING_REHASH_FIELD(db) ((dict*)NULL) 
+#define WASM_DB_KEYPAT_PENDING_REHASH_FIELD(db) ((dict*)NULL)
+
+/* Compatibility macros for missing client members */
+#define WASM_CLIENT_FD_FIELD(c) (-1)
+
+/* Function name mapping for kvstore and ebuckets */
+#define kvstoreFree kvstoreRelease
+#define ebFree(eb) /* ebuckets are stack allocated, no explicit free needed */
+
+/* dictEntry size compatibility - use estimated size since it's opaque */
+#define WASM_DICTENTRY_SIZE 32  /* Estimated size of dictEntry structure */
+
 /* WASM-specific macros */
 #define WASM_SHARED_OBJECTS_SIZE 128
 #define WASM_CLIENT_REPLY_BUFFER_SIZE (16*1024)
@@ -85,8 +110,19 @@ struct timezone {
 /* Disable threading for WASM single-threaded environment */
 #define REDIS_THREAD_SAFE 0
 
-/* Adjust default configuration for browser environment */
-#define CONFIG_DEFAULT_HZ 5  /* Lower frequency for browser */
-#define CONFIG_BINDADDR_MAX 1  /* Single bind address */
+/* WASM-specific configuration overrides that will replace Redis defaults 
+ * The redefinition warnings for CONFIG_DEFAULT_HZ and CONFIG_BINDADDR_MAX are expected
+ * and safe - these are intentional overrides for browser environment constraints */
+
+/* WASM overrides applied after Redis headers */
+#ifdef CONFIG_DEFAULT_HZ
+#undef CONFIG_DEFAULT_HZ
+#endif
+#define CONFIG_DEFAULT_HZ 5  /* Lower frequency for browser environment */
+
+#ifdef CONFIG_BINDADDR_MAX
+#undef CONFIG_BINDADDR_MAX  
+#endif
+#define CONFIG_BINDADDR_MAX 1  /* Single bind address for WASM */
 
 #endif /* REDIS_WASM_CONFIG_H */

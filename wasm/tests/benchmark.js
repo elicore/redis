@@ -1,9 +1,19 @@
 #!/usr/bin/env node
 
 /**
- * Performance Benchmark for Redis WASM
- * Comprehensive performance testing suite with configurable parameters
- * and detailed statistics reporting
+ * Performance Benchmark for Redis WASM - 20 Essential Commands
+ * 
+ * Benchmarks the 20 essential Redis commands identified for Phase 1:
+ * PING, SET, GET, DEL, EXISTS, INCR, HSET, HGET, HLEN, HEXISTS, 
+ * LPUSH, LLEN, SADD, SISMEMBER, SCARD, ZADD, ZCARD, INFO, FLUSHDB, DBSIZE
+ * 
+ * Focus areas:
+ * - String operations performance (SET, GET, DEL, EXISTS, INCR)
+ * - Hash operations performance (HSET, HGET, HLEN, HEXISTS)
+ * - List operations performance (LPUSH, LLEN)
+ * - Set operations performance (SADD, SISMEMBER, SCARD)
+ * - Sorted set operations performance (ZADD, ZCARD)
+ * - Database operations performance (INFO, FLUSHDB, DBSIZE, PING)
  */
 
 const path = require('path');
@@ -167,6 +177,166 @@ class Benchmark {
         return { setOpsPerSec, getOpsPerSec, setStats, getStats };
     }
 
+    async benchmarkEssentialCommands() {
+        console.log('\n⚡ Benchmarking Individual Essential Commands...');
+        
+        const commandTests = [
+            {
+                name: 'PING',
+                operation: () => this.redis.command('PING'),
+                setup: null,
+                cleanup: null
+            },
+            {
+                name: 'INFO', 
+                operation: () => this.redis.command('INFO'),
+                setup: null,
+                cleanup: null
+            },
+            {
+                name: 'DBSIZE',
+                operation: () => this.redis.command('DBSIZE'),
+                setup: null,
+                cleanup: null
+            },
+            {
+                name: 'EXISTS (existing key)',
+                operation: () => this.redis.command('EXISTS', 'benchmark_exists_key'),
+                setup: () => this.redis.command('SET', 'benchmark_exists_key', 'value'),
+                cleanup: () => this.redis.command('DEL', 'benchmark_exists_key')
+            },
+            {
+                name: 'EXISTS (non-existent key)',
+                operation: () => this.redis.command('EXISTS', 'nonexistent_benchmark_key'),
+                setup: null,
+                cleanup: null
+            },
+            {
+                name: 'INCR',
+                operation: () => this.redis.command('INCR', 'benchmark_counter'),
+                setup: () => this.redis.command('SET', 'benchmark_counter', '0'),
+                cleanup: () => this.redis.command('DEL', 'benchmark_counter')
+            },
+            {
+                name: 'HEXISTS (existing)',
+                operation: () => this.redis.command('HEXISTS', 'benchmark_hash', 'field1'),
+                setup: () => this.redis.command('HSET', 'benchmark_hash', 'field1', 'value1'),
+                cleanup: () => this.redis.command('DEL', 'benchmark_hash')
+            },
+            {
+                name: 'SISMEMBER (existing)',
+                operation: () => this.redis.command('SISMEMBER', 'benchmark_set', 'member1'),
+                setup: () => this.redis.command('SADD', 'benchmark_set', 'member1'),
+                cleanup: () => this.redis.command('DEL', 'benchmark_set')
+            }
+        ];
+        
+        const essentialResults = {};
+        const iterations = Math.min(1000, this.config.iterations / 10);
+        
+        for (const test of commandTests) {
+            console.log(`\nTesting ${test.name}...`);
+            
+            // Setup if needed
+            if (test.setup) {
+                await test.setup();
+            }
+            
+            const times = [];
+            
+            for (let i = 0; i < iterations; i++) {
+                const start = performance.now();
+                await test.operation();
+                const end = performance.now();
+                times.push(end - start);
+            }
+            
+            const stats = this.calculateStats(times);
+            const opsPerSec = 1000 / stats.mean;
+            
+            console.log(`  ${test.name}:`);
+            console.log(`    Operations/sec: ${this.formatNumber(Math.round(opsPerSec))}`);
+            console.log(`    Average latency: ${stats.mean.toFixed(3)}ms`);
+            console.log(`    95th percentile: ${stats.p95.toFixed(3)}ms`);
+            
+            essentialResults[test.name] = { opsPerSec, stats };
+            
+            // Cleanup if needed
+            if (test.cleanup) {
+                await test.cleanup();
+            }
+        }
+        
+        this.results.essentialCommands = essentialResults;
+        return essentialResults;
+    }
+
+    async benchmarkDatabaseOperations() {
+        console.log('\n🗄️  Benchmarking Database Operations...');
+        
+        // Add some test data first
+        const setupData = [];
+        for (let i = 0; i < 100; i++) {
+            setupData.push(['SET', `db_bench_${i}`, `value_${i}`]);
+        }
+        await this.redis.pipeline(setupData);
+        
+        const dbOperations = [
+            {
+                name: 'DBSIZE',
+                operation: () => this.redis.command('DBSIZE')
+            },
+            {
+                name: 'INFO',
+                operation: () => this.redis.command('INFO')
+            },
+            {
+                name: 'FLUSHDB',
+                operation: async () => {
+                    // Add some data first
+                    await this.redis.command('SET', 'temp_key', 'temp_value');
+                    return await this.redis.command('FLUSHDB');
+                }
+            }
+        ];
+        
+        const dbResults = {};
+        const iterations = Math.min(100, this.config.iterations / 100); // Fewer iterations for slower ops
+        
+        for (const test of dbOperations) {
+            console.log(`\nTesting ${test.name}...`);
+            
+            const times = [];
+            
+            for (let i = 0; i < iterations; i++) {
+                const start = performance.now();
+                await test.operation();
+                const end = performance.now();
+                times.push(end - start);
+                
+                // Re-add test data after FLUSHDB
+                if (test.name === 'FLUSHDB' && i < iterations - 1) {
+                    for (let j = 0; j < 10; j++) {
+                        await this.redis.command('SET', `temp_${j}`, `value_${j}`);
+                    }
+                }
+            }
+            
+            const stats = this.calculateStats(times);
+            const opsPerSec = 1000 / stats.mean;
+            
+            console.log(`  ${test.name}:`);
+            console.log(`    Operations/sec: ${this.formatNumber(Math.round(opsPerSec))}`);
+            console.log(`    Average latency: ${stats.mean.toFixed(3)}ms`);
+            console.log(`    95th percentile: ${stats.p95.toFixed(3)}ms`);
+            
+            dbResults[test.name] = { opsPerSec, stats };
+        }
+        
+        this.results.databaseOperations = dbResults;
+        return dbResults;
+    }
+
     async benchmarkMemoryUsage() {
         console.log('\n💾 Benchmarking Memory Usage...');
         
@@ -301,18 +471,31 @@ class Benchmark {
     async benchmarkDataTypes() {
         console.log('\n🔧 Benchmarking Different Data Types...');
         
+        // Essential commands data type operations
         const operations = [
             {
-                name: 'Strings',
+                name: 'String Operations (SET/GET/EXISTS)',
                 setup: () => [],
                 operation: async (i) => {
                     await this.redis.command('SET', `str_${i}`, `string_value_${i}`);
-                    return await this.redis.command('GET', `str_${i}`);
+                    const getValue = await this.redis.command('GET', `str_${i}`);
+                    await this.redis.command('EXISTS', `str_${i}`);
+                    return getValue;
                 },
                 cleanup: (i) => this.redis.command('DEL', `str_${i}`)
             },
             {
-                name: 'Lists',
+                name: 'Hash Operations (HSET/HGET/HLEN)',
+                setup: () => [],
+                operation: async (i) => {
+                    await this.redis.command('HSET', `hash_${i}`, 'field1', `value_${i}_1`);
+                    await this.redis.command('HGET', `hash_${i}`, 'field1');
+                    return await this.redis.command('HLEN', `hash_${i}`);
+                },
+                cleanup: (i) => this.redis.command('DEL', `hash_${i}`)
+            },
+            {
+                name: 'List Operations (LPUSH/LLEN)',
                 setup: () => [],
                 operation: async (i) => {
                     await this.redis.command('LPUSH', `list_${i}`, `item_${i}_1`, `item_${i}_2`);
@@ -321,22 +504,23 @@ class Benchmark {
                 cleanup: (i) => this.redis.command('DEL', `list_${i}`)
             },
             {
-                name: 'Hashes',
+                name: 'Set Operations (SADD/SISMEMBER/SCARD)',
                 setup: () => [],
                 operation: async (i) => {
-                    await this.redis.command('HSET', `hash_${i}`, 'field1', `value_${i}_1`, 'field2', `value_${i}_2`);
-                    return await this.redis.command('HLEN', `hash_${i}`);
-                },
-                cleanup: (i) => this.redis.command('DEL', `hash_${i}`)
-            },
-            {
-                name: 'Sets',
-                setup: () => [],
-                operation: async (i) => {
-                    await this.redis.command('SADD', `set_${i}`, `member_${i}_1`, `member_${i}_2`, `member_${i}_3`);
+                    await this.redis.command('SADD', `set_${i}`, `member_${i}_1`, `member_${i}_2`);
+                    await this.redis.command('SISMEMBER', `set_${i}`, `member_${i}_1`);
                     return await this.redis.command('SCARD', `set_${i}`);
                 },
                 cleanup: (i) => this.redis.command('DEL', `set_${i}`)
+            },
+            {
+                name: 'Sorted Set Operations (ZADD/ZCARD)',
+                setup: () => [],
+                operation: async (i) => {
+                    await this.redis.command('ZADD', `zset_${i}`, `${i}`, `member_${i}`);
+                    return await this.redis.command('ZCARD', `zset_${i}`);
+                },
+                cleanup: (i) => this.redis.command('DEL', `zset_${i}`)
             }
         ];
         
@@ -451,10 +635,24 @@ class Benchmark {
             console.log(`  Memory reclaim: ${mem.reclaimPercentage.toFixed(1)}%`);
         }
         
+        if (this.results.essentialCommands) {
+            console.log('\n⚡ Essential Commands (ops/sec):');
+            Object.entries(this.results.essentialCommands).forEach(([cmd, result]) => {
+                console.log(`  ${cmd.padEnd(20)}: ${this.formatNumber(Math.round(result.opsPerSec))}`);
+            });
+        }
+        
         if (this.results.dataTypes) {
             console.log('\n🔧 Data Types (ops/sec):');
             Object.entries(this.results.dataTypes).forEach(([type, result]) => {
-                console.log(`  ${type.padEnd(8)}: ${this.formatNumber(Math.round(result.opsPerSec))}`);
+                console.log(`  ${type.padEnd(30)}: ${this.formatNumber(Math.round(result.opsPerSec))}`);
+            });
+        }
+        
+        if (this.results.databaseOperations) {
+            console.log('\n🗄️  Database Operations (ops/sec):');
+            Object.entries(this.results.databaseOperations).forEach(([op, result]) => {
+                console.log(`  ${op.padEnd(12)}: ${this.formatNumber(Math.round(result.opsPerSec))}`);
             });
         }
         
@@ -467,17 +665,19 @@ class Benchmark {
 
     async run() {
         try {
-            console.log('🏁 Starting Redis WASM Performance Benchmark');
+            console.log('🏁 Redis WASM Performance Benchmark - 20 Essential Commands');
             console.log('=============================================');
             
             await this.init();
             await this.warmup();
             
             await this.benchmarkStringOperations();
+            await this.benchmarkEssentialCommands();
             await this.benchmarkMemoryUsage();
             await this.benchmarkPipelineOperations();
             await this.benchmarkDataTypes();
             await this.benchmarkConcurrency();
+            await this.benchmarkDatabaseOperations();
             
             this.printSummary();
             

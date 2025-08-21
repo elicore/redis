@@ -2,42 +2,40 @@
 EMCC = emcc
 EMXX = em++
 
-# WASM-specific flags
+# WASM-specific flags (removed redundant macro definitions handled in config header)
 WASM_CFLAGS = -DREDIS_WASM=1 -DNO_DAEMONIZE=1 -DNO_SENTINEL=1 -DNO_CLUSTER=1 \
               -DNO_REPLICATION=1 -DNO_AOF=1 -DNO_RDB=1 -DHAVE_BACKTRACE=0 \
               -DHAVE_SETPROCTITLE=0 -D__USE_XOPEN2K8=1 -DCONFIG_DEFAULT_DBNUM=1 \
               -DNO_LUA=1 -DUSE_SCRIPT=0 -DNO_SCRIPT=1 \
-              -U_BSD_SOURCE -U_XOPEN_SOURCE -UCONFIG_BINDADDR_MAX \
-              -DCONFIG_BINDADDR_MAX=1 -D_POSIX_C_SOURCE=200809L \
+              -U_BSD_SOURCE -U_XOPEN_SOURCE -D_POSIX_C_SOURCE=200809L \
               -DHAVE_EPOLL=0 -DHAVE_KQUEUE=0 -DHAVE_EVPORT=0 \
               -DNO_SIGNALS=1 -DNO_SETRLIMIT=1 -DNO_SYSLOG=1
 
-# Emscripten compilation flags
-EMCC_FLAGS = -O2 -s WASM=1 -s MODULARIZE=1 -s EXPORT_ES6=1 \
-             -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=33554432 -s MAXIMUM_MEMORY=2147483648 \
-             -s STACK_SIZE=1048576 -s NO_EXIT_RUNTIME=1 -s ASSERTIONS=0 \
-             -s ERROR_ON_UNDEFINED_SYMBOLS=0 -s DISABLE_EXCEPTION_CATCHING=1 \
-             -s WARN_UNALIGNED=1 -s ENVIRONMENT=web,worker,node
+# Emscripten compilation flags optimized for size and performance
+EMCC_FLAGS = -O3 -s WASM=1 -s MODULARIZE=1 -s EXPORT_ES6=1 \
+             -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=16777216 -s MAXIMUM_MEMORY=1073741824 \
+             -s STACK_SIZE=524288 -s NO_EXIT_RUNTIME=1 -s ASSERTIONS=0 \
+             -s ERROR_ON_UNDEFINED_SYMBOLS=0 \
+             -s ENVIRONMENT=web,worker,node \
+             -s STRICT=1 -s INCOMING_MODULE_JS_API=['locateFile','onAbort','onRuntimeInitialized','postRun','preRun','print','printErr'] \
+             -s MALLOC=emmalloc -s FILESYSTEM=0 -s FETCH=0 \
+             -s SINGLE_FILE=0 -s WASM_BIGINT=1 \
+             --closure 0 -flto
 
 # Exported functions
 EXPORTED_FUNCTIONS = "['_redis_init','_redis_command','_redis_cleanup','_redis_memory_usage', \
                       '_redis_export_db','_redis_import_db','_redis_set_callback','_malloc','_free']"
 
-# Exported runtime methods
-EXPORTED_RUNTIME = "['ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','setValue','getValue','writeArrayToMemory']"
+# Exported runtime methods (FS needed as stub for syscalls, added HEAP arrays for memory access)
+EXPORTED_RUNTIME = "['ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','setValue','getValue','writeArrayToMemory','HEAP8','HEAPU8','HEAP16','HEAPU16','HEAP32','HEAPU32','ENV','FS']"
 
 # Core Redis source files for WASM
-REDIS_WASM_SRCS = wasm/src/redis-wasm-core.c \
-                  wasm/src/wasm-hash-ops.c \
-                  wasm/src/wasm-list-ops.c \
-                  wasm/src/wasm-set-ops.c \
-                  wasm/src/wasm-zset-ops.c \
-                  wasm/src/wasm-networking.c \
-                  wasm/src/wasm-event-loop.c \
+REDIS_WASM_SRCS = wasm/src/redis-wasm-core.c wasm/src/redis-wasm-shims.c wasm/src/redis-wasm-stubs.c \
+                  wasm/src/wasm-memory-management.c \
                   src/dict.c src/sds.c src/adlist.c src/quicklist.c src/listpack.c \
                   src/intset.c src/rax.c src/ziplist.c src/zipmap.c \
                   src/t_string.c src/t_list.c src/t_set.c src/t_hash.c \
-                  src/t_zset.c src/commands.c src/object.c \
+                  src/t_zset.c src/t_stream.c src/commands.c src/object.c \
                   src/db.c src/multi.c src/zmalloc.c src/evict.c \
                   src/expire.c src/util.c src/crc16.c src/sha1.c \
                   src/endianconv.c src/resp_parser.c src/sort.c \
@@ -51,36 +49,110 @@ REDIS_WASM_SRCS = wasm/src/redis-wasm-core.c \
 REDIS_WASM_OBJS = $(REDIS_WASM_SRCS:.c=.wasm.o)
 
 # Include directories (WASM config first to override defaults)
-INCLUDES = -I./wasm/src -I./src
+INCLUDES = -I./wasm/src -I./src -I./deps/jemalloc/include
+
+# Compilation flags for individual files  
+COMPILE_FLAGS = $(WASM_CFLAGS) $(INCLUDES) -include wasm/src/redis-wasm-config.h -Wall -Wextra \
+               -Wno-unused-parameter -Wno-macro-redefined -Wno-missing-field-initializers
 
 # Default target
 all: wasm/build/redis.js
 
-# Compile individual object files
+# Compile individual object files with improved error detection
 %.wasm.o: %.c
-	$(EMCC) $(WASM_CFLAGS) $(INCLUDES) -include wasm/src/redis-wasm-config.h -c $< -o $@
+	@echo "Compiling $< ..."
+	@$(EMCC) $(COMPILE_FLAGS) -c $< -o $@ || (echo "❌ Compilation failed for $<" && exit 1)
 
 # Link WASM module
 wasm/build/redis.js: $(REDIS_WASM_OBJS)
-	@mkdir -p wasm/build
-	$(EMCC) $(EMCC_FLAGS) \
-		-s EXPORTED_FUNCTIONS=$(EXPORTED_FUNCTIONS) \
-		-s EXPORTED_RUNTIME_METHODS=$(EXPORTED_RUNTIME) \
-		--pre-js wasm/js/redis-pre.js \
-		--post-js wasm/js/redis-post.js \
-		-o $@ $(REDIS_WASM_OBJS)
+				@mkdir -p wasm/build
+				$(EMCC) $(EMCC_FLAGS) \
+			-s EXPORTED_FUNCTIONS=$(EXPORTED_FUNCTIONS) \
+			-s EXPORTED_RUNTIME_METHODS=$(EXPORTED_RUNTIME) \
+			--pre-js wasm/js/redis-pre.js \
+			--post-js wasm/js/redis-post.js \
+			-o $@ $(REDIS_WASM_OBJS)
 
 # Clean build artifacts
 clean:
-	rm -f $(REDIS_WASM_OBJS)
-	rm -rf wasm/build/*
+				rm -f $(REDIS_WASM_OBJS)
+				rm -rf wasm/build/*
 
 # Test build
 test: wasm/build/redis.js
-	node wasm/tests/basic-test.js
+				node wasm/tests/basic-test.js
+				node wasm/tests/functional-test.js
 
 # Debug build with assertions and debug info
-debug: EMCC_FLAGS += -s ASSERTIONS=1 -s SAFE_HEAP=1 -g
+debug: clean
+debug: EMCC_FLAGS := $(filter-out -O3 --closure 0 -flto,$(EMCC_FLAGS))
+debug: EMCC_FLAGS += -s ASSERTIONS=1 -s SAFE_HEAP=1 -g -O1
 debug: wasm/build/redis.js
 
-.PHONY: all clean test debug
+# Size-optimized build with aggressive optimizations
+optimized: EMCC_FLAGS += -Os -s IGNORE_MISSING_MAIN=1
+optimized: EMCC_FLAGS := $(subst -O3,-Os,$(EMCC_FLAGS))
+optimized: wasm/build/redis.js
+
+# Performance-optimized build (larger but faster)
+performance: EMCC_FLAGS += -O3 -s ALLOW_MEMORY_GROWTH=0 -s INITIAL_MEMORY=33554432 -s MAXIMUM_MEMORY=134217728
+performance: EMCC_FLAGS := $(subst --closure 0,--closure 1,$(EMCC_FLAGS))
+performance: wasm/build/redis.js
+
+# Build validation - fails on critical errors
+validate: wasm/build/redis.js
+	@echo "Build validation checks:"
+	@echo "1. Checking WASM file exists and is non-zero..."
+	@test -s wasm/build/redis.wasm || (echo "ERROR: WASM file is missing or empty" && exit 1)
+	@echo "   ✓ WASM file OK"
+	@echo "2. Checking JS file exists and contains module exports..."
+	@test -s wasm/build/redis.js || (echo "ERROR: JS file is missing or empty" && exit 1)
+	@grep -q "Module\|export" wasm/build/redis.js || (echo "ERROR: JS file missing module structure" && exit 1)
+	@echo "   ✓ JS file OK"
+	@echo "3. Checking exported functions are present..."
+	@strings wasm/build/redis.wasm | grep -qE "_?redis_init|_?malloc|_?free" || (echo "ERROR: Core Redis functions not found" && exit 1)
+	@echo "   ✓ Exported functions OK"
+	@echo "4. Checking binary size..."
+	@WASM_SIZE=$$(stat -f%z wasm/build/redis.wasm 2>/dev/null || stat -c%s wasm/build/redis.wasm); \
+	 if [ $$WASM_SIZE -gt 2097152 ]; then \
+		echo "WARNING: WASM binary is larger than 2MB ($$WASM_SIZE bytes)"; \
+	 else \
+		echo "   ✓ Binary size OK ($$WASM_SIZE bytes)"; \
+	 fi
+	@echo "Build validation completed successfully!"
+
+# Analyze build warnings and errors with timing
+analyze: clean
+	@echo "=== BUILD ANALYSIS START ==="
+	@echo "Starting build analysis at $$(date)"
+	@START_TIME=$$(date +%s); \
+	 $(MAKE) -f Makefile.wasm all 2>&1 | tee build.log; \
+	 BUILD_EXIT=$$?; \
+	 END_TIME=$$(date +%s); \
+	 BUILD_TIME=$$((END_TIME - START_TIME)); \
+	 echo "\n=== BUILD ANALYSIS RESULTS ==="; \
+	 echo "Build time: $${BUILD_TIME}s"; \
+	 echo "Build exit code: $$BUILD_EXIT"; \
+	 WARNINGS=$$(grep -c "warning:" build.log || echo 0); \
+	 ERRORS=$$(grep -c "error:" build.log || echo 0); \
+	 UNDEFINED=$$(grep -c "undefined symbol:" build.log || echo 0); \
+	 MACRO_WARNINGS=$$(grep -c "macro redefined" build.log || echo 0); \
+	 echo "Total warnings: $$WARNINGS"; \
+	 echo "Total errors: $$ERRORS"; \
+	 echo "Undefined symbols: $$UNDEFINED"; \
+	 echo "Macro redefinition warnings: $$MACRO_WARNINGS"; \
+	 if [ $$BUILD_EXIT -ne 0 ]; then \
+	 	echo "❌ Build failed - check build.log for details"; exit 1; \
+	 elif [ $$ERRORS -gt 0 ]; then \
+		echo "❌ Build has compilation errors - review build.log"; exit 1; \
+	 elif [ $$WARNINGS -gt 15 ]; then \
+		echo "⚠️  Build has many warnings ($$WARNINGS) - consider reviewing"; \
+	 else \
+		echo "✅ Build quality acceptable"; \
+	 fi; \
+	 if [ -f wasm/build/redis.wasm ]; then \
+		WASM_SIZE=$$(stat -f%z wasm/build/redis.wasm 2>/dev/null || stat -c%s wasm/build/redis.wasm); \
+		echo "WASM binary size: $$(echo $$WASM_SIZE | awk '{printf \"%.2f KB\", $$1/1024}')"; \
+	 fi
+
+.PHONY: all clean test debug optimized performance validate analyze

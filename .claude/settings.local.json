@@ -25,7 +25,15 @@
       "mcp__redis-memory-server__create_long_term_memories",
       "mcp__redis-memory-server__search_long_term_memory",
       "mcp__filesystem__edit_file",
-      "Bash(sed:*)"
+      "Bash(sed:*)",
+      "mcp__memory__create_entities",
+      "mcp__memory__create_relations",
+      "mcp__filesystem__read_multiple_files",
+      "mcp__filesystem__get_file_info",
+      "mcp__filesystem__list_directory_with_sizes",
+      "mcp__memory__add_observations",
+      "Bash(wasm-objdump:*)",
+      "Bash(nm:*)"
     ],
     "deny": [],
     "ask": [],

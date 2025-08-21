@@ -1,123 +1,71 @@
+#include "server.h"
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <assert.h>
 
-/* Include Redis WASM interface */
-int redis_init(void);
-char* redis_command(const char* command_str);
-void redis_cleanup(void);
-int redis_memory_usage(void);
+// Forward declarations for internal functions we want to test
+void createSharedObjects(void);
+zskiplistNode *zslNthInLexRange(zskiplist *zsl, zlexrangespec *range, long n);
 
-/* Test the ZRANGE fix directly */
-int main() {
-    printf("=== Testing Redis WASM ZRANGE Fix ===\n");
+// Helper to create a skiplist-encoded zset for testing
+robj *create_test_zset(void) {
+    robj *zobj = createZsetObject();
+    server.zset_max_listpack_entries = 0; // Force skiplist encoding
+
+    zsetAdd(zobj, 0, sdsnew("alpha"), ZADD_IN_NONE, NULL, NULL);
+    zsetAdd(zobj, 0, sdsnew("bar"), ZADD_IN_NONE, NULL, NULL);
+    zsetAdd(zobj, 0, sdsnew("cool"), ZADD_IN_NONE, NULL, NULL);
+    zsetAdd(zobj, 0, sdsnew("down"), ZADD_IN_NONE, NULL, NULL);
+    zsetAdd(zobj, 0, sdsnew("elephant"), ZADD_IN_NONE, NULL, NULL);
+    zsetAdd(zobj, 0, sdsnew("foo"), ZADD_IN_NONE, NULL, NULL);
+    zsetAdd(zobj, 0, sdsnew("great"), ZADD_IN_NONE, NULL, NULL);
+    zsetAdd(zobj, 0, sdsnew("hill"), ZADD_IN_NONE, NULL, NULL);
+    zsetAdd(zobj, 0, sdsnew("omega"), ZADD_IN_NONE, NULL, NULL);
     
-    /* Initialize Redis */
-    printf("Initializing Redis...\n");
-    if (redis_init() != 0) {
-        printf("ERROR: Failed to initialize Redis\n");
-        return 1;
+    serverAssert(zobj->encoding == OBJ_ENCODING_SKIPLIST);
+    return zobj;
+}
+
+int main(int argc, char **argv) {
+    // Basic server initialization
+    server.hz = 10;
+    createSharedObjects();
+
+    printf("--- Starting zslNthInLexRange bug reproduction ---\n");
+
+    robj *zobj = create_test_zset();
+    zset *zs = zobj->ptr;
+    zskiplist *zsl = zs->zsl;
+
+    zlexrangespec range;
+    robj *max_obj = createStringObject("[cool", 5);
+    robj *min_robj = createStringObject("-", 1);
+
+    // This simulates the range for: ZRANGEBYLEX zset - [cool
+    assert(zslParseLexRange(min_robj, max_obj, &range) == C_OK);
+
+    // The failing TCL test was: zrangebylex zset - [cool LIMIT -1 2]
+    // This is ambiguous. Let's test getting the last element in the range (n=-1).
+    printf("\nTesting zslNthInLexRange with n = -1 (last element):\n");
+    zskiplistNode *ln = zslNthInLexRange(zsl, &range, -1);
+
+    if (ln) {
+        printf("  - Found element: %s\n", (char*)ln->ele);
+    } else {
+        printf("  - Found element: NULL (This is the bug!)\n");
     }
-    printf("Redis initialized successfully\n");
+
+    // The expected result from the TCL test for 'cool' suggests it should find something.
+    // A NULL result here confirms the bug is in zslNthInLexRange.
+    assert(ln != NULL);
+    assert(strcmp(ln->ele, "cool") == 0);
     
-    /* Helper function to execute and check command */
-    int test_command(const char* cmd, const char* expected_pattern) {
-        printf("Executing: %s\n", cmd);
-        char* result = redis_command(cmd);
-        if (!result) {
-            printf("ERROR: Command returned NULL\n");
-            return 0;
-        }
-        printf("Result: %s", result);
-        
-        /* Simple check - if it doesn't crash and returns something, it's good */
-        int success = (strlen(result) > 0);
-        if (expected_pattern && !strstr(result, expected_pattern)) {
-            printf("WARNING: Expected pattern '%s' not found in result\n", expected_pattern);
-        }
-        
-        free(result);
-        return success;
-    }
-    
-    printf("\n=== Setting up test data ===\n");
-    
-    /* Add test data */
-    if (!test_command("ZADD myzset 1 \"one\"", "+OK")) return 1;
-    if (!test_command("ZADD myzset 2 \"two\"", "+OK")) return 1;
-    if (!test_command("ZADD myzset 3 \"three\"", "+OK")) return 1;
-    if (!test_command("ZADD myzset 4 \"four\"", "+OK")) return 1;
-    if (!test_command("ZADD myzset 5 \"five\"", "+OK")) return 1;
-    
-    printf("\n=== Testing ZCARD (baseline) ===\n");
-    if (!test_command("ZCARD myzset", ":5")) return 1;
-    
-    printf("\n=== Testing ZSCORE ===\n");
-    if (!test_command("ZSCORE myzset three", "3")) return 1;
-    
-    printf("\n=== Testing ZRANK ===\n");
-    if (!test_command("ZRANK myzset three", ":2")) return 1;
-    
-    printf("\n=== Testing ZREVRANK ===\n");
-    if (!test_command("ZREVRANK myzset three", ":2")) return 1;
-    
-    printf("\n=== Testing ZRANGE (the main fix) ===\n");
-    
-    /* This is where the memory access issue was occurring */
-    printf("Testing basic ZRANGE 0 2:\n");
-    if (!test_command("ZRANGE myzset 0 2", "*")) return 1;
-    
-    printf("Testing ZRANGE 1 3:\n");
-    if (!test_command("ZRANGE myzset 1 3", "*")) return 1;
-    
-    printf("Testing ZRANGE all elements:\n");
-    if (!test_command("ZRANGE myzset 0 -1", "*")) return 1;
-    
-    printf("Testing ZRANGE with negative indices:\n");
-    if (!test_command("ZRANGE myzset -3 -1", "*")) return 1;
-    
-    printf("Testing ZRANGE with WITHSCORES:\n");
-    if (!test_command("ZRANGE myzset 0 2 WITHSCORES", "*")) return 1;
-    
-    printf("\n=== Testing edge cases ===\n");
-    
-    /* Test empty range */
-    printf("Testing empty range:\n");
-    if (!test_command("ZRANGE myzset 10 20", "*0")) return 1;
-    
-    /* Test single element */
-    printf("Testing single element:\n");
-    if (!test_command("ZRANGE myzset 2 2", "*")) return 1;
-    
-    printf("\n=== Creating larger sorted set for stress test ===\n");
-    test_command("DEL biggerzset", NULL);
-    
-    /* Add many elements to test skiplist performance */
-    for (int i = 1; i <= 20; i++) {
-        char cmd[100];
-        snprintf(cmd, sizeof(cmd), "ZADD biggerzset %d \"element%d\"", i, i);
-        if (!test_command(cmd, ":1")) {
-            printf("Failed to add element %d\n", i);
-            return 1;
-        }
-    }
-    
-    printf("Testing ZRANGE on larger set:\n");
-    if (!test_command("ZRANGE biggerzset 0 4", "*")) return 1;
-    if (!test_command("ZRANGE biggerzset 15 19", "*")) return 1;
-    if (!test_command("ZRANGE biggerzset 5 10 WITHSCORES", "*")) return 1;
-    
-    printf("\n=== Memory usage check ===\n");
-    int mem_usage = redis_memory_usage();
-    printf("Memory usage: %d bytes\n", mem_usage);
-    
-    printf("\n=== All tests passed! ===\n");
-    printf("ZRANGE memory access issues have been successfully fixed.\n");
-    printf("The WASM-safe skiplist implementation is working correctly.\n");
-    
-    /* Cleanup */
-    redis_cleanup();
-    
+    printf("\n--- Test complete ---\n");
+
+    // Cleanup
+    decrRefCount(zobj);
+    decrRefCount(max_obj);
+    decrRefCount(min_robj);
+    zslFreeLexRange(&range);
+
     return 0;
 }

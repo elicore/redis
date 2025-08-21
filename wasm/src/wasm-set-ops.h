@@ -4,6 +4,7 @@
 #include "server.h"
 
 /* WASM-safe set command implementations */
+void wasm_safe_sadd_command(client *c);
 void wasm_safe_srem_command(client *c);
 void wasm_safe_smembers_command(client *c);
 void wasm_safe_sismember_command(client *c);

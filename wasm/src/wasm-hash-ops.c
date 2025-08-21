@@ -7,19 +7,16 @@
 /* WASM-safe hash iterator operations */
 static inline int wasm_safe_hash_type_next(hashTypeIterator *hi, int skipExpiredFields) {
     if (!hi) {
-        printf("WASM_SAFE: Null hash iterator\n");
         return C_ERR;
     }
     
     if (!hi->subject) {
-        printf("WASM_SAFE: Null hash object in iterator\n");
         return C_ERR;
     }
     
     /* For hashtable encoding, use safe dictionary access */
     if (hi->encoding == OBJ_ENCODING_HT) {
         if (!hi->di) {
-            printf("WASM_SAFE: Null dictionary iterator\n");
             return C_ERR;
         }
         
@@ -28,7 +25,6 @@ static inline int wasm_safe_hash_type_next(hashTypeIterator *hi, int skipExpired
         while ((hi->de = wasm_safe_dict_next(hi->di)) != NULL) {
             void *key = wasm_safe_dict_get_key(hi->de);
             if (!key) {
-                printf("WASM_SAFE: Failed to get key from dict entry\n");
                 continue;
             }
             
@@ -49,7 +45,6 @@ static inline int wasm_safe_hash_type_next(hashTypeIterator *hi, int skipExpired
 /* WASM-safe hash iterator cursor to reply */
 static inline void wasm_safe_add_hash_iterator_cursor_to_reply(client *c, hashTypeIterator *hi, int what) {
     if (!hi || !c) {
-        printf("WASM_SAFE: Null iterator or client for reply\n");
         if (c) addReplyError(c, "Internal error: invalid iterator state");
         return;
     }
@@ -70,7 +65,6 @@ static inline void wasm_safe_add_hash_iterator_cursor_to_reply(client *c, hashTy
     } else if (hi->encoding == OBJ_ENCODING_HT) {
         /* Use safe hashtable access */
         if (!hi->de) {
-            printf("WASM_SAFE: Null dict entry in iterator\n");
             addReplyError(c, "Internal error: invalid hash entry");
             return;
         }
@@ -81,7 +75,6 @@ static inline void wasm_safe_add_hash_iterator_cursor_to_reply(client *c, hashTy
         if (what & OBJ_HASH_KEY) {
             hfield key = wasm_safe_dict_get_key(hi->de);
             if (!key) {
-                printf("WASM_SAFE: Failed to get key from hash entry\n");
                 addReplyError(c, "Internal error: invalid hash key");
                 return;
             }
@@ -90,7 +83,6 @@ static inline void wasm_safe_add_hash_iterator_cursor_to_reply(client *c, hashTy
         } else {
             sds val = wasm_safe_dict_get_val(hi->de);
             if (!val) {
-                printf("WASM_SAFE: Failed to get value from hash entry\n");
                 addReplyError(c, "Internal error: invalid hash value");
                 return;
             }
@@ -104,7 +96,6 @@ static inline void wasm_safe_add_hash_iterator_cursor_to_reply(client *c, hashTy
             addReplyBulkCBuffer(c, "", 0);
         }
     } else {
-        printf("WASM_SAFE: Unknown hash encoding %d\n", hi->encoding);
         addReplyError(c, "Internal error: unknown hash encoding");
     }
 }
@@ -117,16 +108,13 @@ static void wasm_safe_generic_hgetall_command(client *c, int flags) {
 
     /* Validate client and arguments */
     if (!c) {
-        printf("WASM_SAFE: Null client\n");
         return;
     }
     if (!c->argv) {
-        printf("WASM_SAFE: Null argv\n");
         addReplyError(c, "ERR invalid arguments");
         return;
     }
     if (c->argc < 2) {
-        printf("WASM_SAFE: Invalid argc=%d for hash command\n", c->argc);
         addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -155,7 +143,6 @@ static void wasm_safe_generic_hgetall_command(client *c, int flags) {
 
     hi = hashTypeInitIterator(o);
     if (!hi) {
-        printf("WASM_SAFE: Failed to create hash iterator\n");
         addReplyError(c, "Internal error: failed to create iterator");
         return;
     }
@@ -183,10 +170,6 @@ static void wasm_safe_generic_hgetall_command(client *c, int flags) {
     /* Make sure we returned the right number of elements. */
     if (flags & OBJ_HASH_KEY && flags & OBJ_HASH_VALUE) count /= 2;
     /* Note: In WASM, count might not match length due to memory access issues */
-    if (count != length) {
-        printf("WASM_SAFE: Expected %d elements, returned %d elements (iterations: %d)\n", 
-               length, count, iterations);
-    }
 }
 
 /* WASM-safe command implementations */

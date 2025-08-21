@@ -7,6 +7,8 @@
 /**
  * Main Redis WASM class providing high-level API
  */
+let _sharedWasmModule = null;
+
 class RedisWASM {
     constructor() {
         this.wasmModule = null;
@@ -40,7 +42,7 @@ class RedisWASM {
             this.wasmModule = await this._loadWASMModule(config.wasmPath);
 
             // Initialize Redis core
-            const result = this.wasmModule._redis_init();
+            const result = this.wasmModule.ccall('redis_init', 'number', [], []);
             if (result !== 0) {
                 throw new Error('Failed to initialize Redis core');
             }
@@ -91,23 +93,16 @@ class RedisWASM {
         const cmdArray = [cmd, ...args];
         const cmdStr = this._formatCommand(cmdArray);
 
-        // Allocate memory for command string
-        const cmdPtr = this._allocateString(cmdStr);
-        
         try {
-            // Execute command in WASM
-            const resultPtr = this.wasmModule._redis_command(cmdPtr);
-            if (!resultPtr) {
+            // Execute command in WASM using ccall for proper string marshalling
+            const resultStr = this.wasmModule.ccall('redis_command', 'string', ['string'], [cmdStr]);
+            if (!resultStr) {
                 throw new Error('Command execution failed');
             }
 
-            // Parse result
-            const resultStr = this.wasmModule.UTF8ToString(resultPtr);
-            this.wasmModule._free(resultPtr);
-
             return this._parseRedisResponse(resultStr);
-        } finally {
-            this.wasmModule._free(cmdPtr);
+        } catch (error) {
+            throw new Error(`Command execution failed: ${error.message}`);
         }
     }
 
@@ -143,7 +138,7 @@ class RedisWASM {
         if (!this.initialized) {
             throw new Error('Redis WASM not initialized');
         }
-        
+
         this.callbacks.set(pattern, callback);
         return this.command('SUBSCRIBE', pattern);
     }
@@ -157,7 +152,7 @@ class RedisWASM {
         if (!this.initialized) {
             throw new Error('Redis WASM not initialized');
         }
-        
+
         this.callbacks.delete(pattern);
         return this.command('UNSUBSCRIBE', pattern);
     }
@@ -170,26 +165,24 @@ class RedisWASM {
         if (!this.initialized) {
             throw new Error('Redis WASM not initialized');
         }
-        
+
         if (!this.persistenceEnabled) {
             throw new Error('Persistence not enabled');
         }
 
-        const dataPtr = this.wasmModule._redis_export_db();
-        if (!dataPtr) {
-            throw new Error('Failed to export database');
-        }
-
         try {
-            const jsonData = this.wasmModule.UTF8ToString(dataPtr);
-            
+            const jsonData = this.wasmModule.ccall('redis_export_db', 'string', [], []);
+            if (!jsonData) {
+                throw new Error('Failed to export database');
+            }
+
             if (this._isBrowser) {
                 await this._saveToIndexedDB(jsonData);
             } else if (this._isNode) {
                 await this._saveToFile(jsonData);
             }
-        } finally {
-            this.wasmModule._free(dataPtr);
+        } catch (error) {
+            throw new Error(`Failed to export database: ${error.message}`);
         }
     }
 
@@ -201,7 +194,7 @@ class RedisWASM {
         if (!this.initialized) {
             throw new Error('Redis WASM not initialized');
         }
-        
+
         if (!this.persistenceEnabled) {
             throw new Error('Persistence not enabled');
         }
@@ -214,14 +207,13 @@ class RedisWASM {
         }
 
         if (jsonData) {
-            const dataPtr = this._allocateString(jsonData);
             try {
-                const result = this.wasmModule._redis_import_db(dataPtr);
+                const result = this.wasmModule.ccall('redis_import_db', 'number', ['string'], [jsonData]);
                 if (result !== 0) {
                     throw new Error('Failed to import database');
                 }
-            } finally {
-                this.wasmModule._free(dataPtr);
+            } catch (error) {
+                throw new Error(`Failed to import database: ${error.message}`);
             }
         }
     }
@@ -240,7 +232,7 @@ class RedisWASM {
             };
         }
 
-        const memoryUsage = this.wasmModule._redis_memory_usage();
+        const memoryUsage = this.wasmModule.ccall('redis_memory_usage', 'number', [], []);
         return {
             memoryUsage,
             initialized: this.initialized,
@@ -277,13 +269,12 @@ class RedisWASM {
             }
 
             // Cleanup WASM
-            if (this.wasmModule && typeof this.wasmModule._redis_cleanup === 'function') {
-                this.wasmModule._redis_cleanup();
+            if (this.wasmModule && typeof this.wasmModule.ccall === 'function') {
+                this.wasmModule.ccall('redis_cleanup', null, [], []);
             }
 
             this.initialized = false;
         } catch (error) {
-            console.error('Error during Redis WASM cleanup:', error);
             throw error;
         }
     }
@@ -297,14 +288,23 @@ class RedisWASM {
      * @private
      */
     async _loadWASMModule(wasmPath) {
+        // Reuse a single instantiated WASM module across RedisWASM instances.
+        // Multiple full module instantiations in the same Node process were
+        // causing intermittent "null function or function signature mismatch"
+        // errors due to runtime reinitialization/listener duplication.
+        // Reusing the created module keeps isolation via calling `redis_init`
+        // on each instance while avoiding multiple Emscripten runtimes.
+        if (_sharedWasmModule) {
+            return _sharedWasmModule;
+        }
+
         try {
             let createRedisModule;
-            
             if (this._isNode) {
                 // Node.js environment
                 const path = require('path');
                 const modulePath = wasmPath || path.join(__dirname, '..', 'build', 'redis.js');
-                
+
                 // Try dynamic import first, fallback to require
                 try {
                     const moduleImport = await import('file://' + path.resolve(modulePath));
@@ -327,17 +327,18 @@ class RedisWASM {
                 }
             }
 
-            return await createRedisModule({
+            _sharedWasmModule = await createRedisModule({
                 onRuntimeInitialized: () => {
-                    console.log('Redis WASM runtime initialized');
+                    // Runtime initialized
                 },
                 print: (text) => {
-                    console.log('[Redis WASM]', text);
+                    // Suppress WASM output in production
                 },
                 printErr: (text) => {
                     console.error('[Redis WASM Error]', text);
                 }
             });
+            return _sharedWasmModule;
         } catch (error) {
             throw new Error(`Failed to load WASM module: ${error.message}`);
         }
@@ -352,9 +353,13 @@ class RedisWASM {
     _formatCommand(cmdArray) {
         return cmdArray.map(arg => {
             const str = typeof arg === 'string' ? arg : String(arg);
+            // Empty string must be quoted explicitly so sdssplitargs parses it as a token
+            if (str.length === 0) {
+                return '""';
+            }
             // Quote arguments that contain spaces or special characters
-            if (str.includes(' ') || str.includes('"') || str.includes("'") || 
-                str.includes('\\') || str.includes('\n') || str.includes('\r') || 
+            if (str.includes(' ') || str.includes('"') || str.includes("'") ||
+                str.includes('\\') || str.includes('\n') || str.includes('\r') ||
                 str.includes('\t')) {
                 // Escape quotes and backslashes, then wrap in quotes
                 return '"' + str.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
@@ -363,18 +368,6 @@ class RedisWASM {
         }).join(' ');
     }
 
-    /**
-     * Allocate string in WASM memory
-     * @param {string} str String to allocate
-     * @returns {number} Pointer to allocated string
-     * @private
-     */
-    _allocateString(str) {
-        const len = this.wasmModule.lengthBytesUTF8(str) + 1;
-        const ptr = this.wasmModule._malloc(len);
-        this.wasmModule.stringToUTF8(str, ptr, len);
-        return ptr;
-    }
 
     /**
      * Parse Redis protocol response
@@ -416,19 +409,19 @@ class RedisWASM {
     _parseArray(content) {
         const lines = content.split('\r\n');
         const count = parseInt(lines[0], 10);
-        
+
         if (count === -1) return null;
         if (count === 0) return [];
-        
+
         const result = [];
         let lineIndex = 1;
-        
+
         for (let i = 0; i < count; i++) {
             if (lineIndex >= lines.length) break;
-            
+
             const itemType = lines[lineIndex][0];
             const itemContent = lines[lineIndex].slice(1);
-            
+
             switch (itemType) {
                 case '$':
                     const len = parseInt(itemContent, 10);
@@ -453,7 +446,7 @@ class RedisWASM {
                     lineIndex++;
             }
         }
-        
+
         return result;
     }
 
@@ -468,17 +461,16 @@ class RedisWASM {
             try {
                 const WebSocket = require('ws');
                 this.webSocketServer = new WebSocket.Server({ port });
-                
+
                 this.webSocketServer.on('connection', (ws) => {
                     this._handleWebSocketConnection(ws);
                 });
-                
-                console.log(`Redis WASM WebSocket server listening on port ${port}`);
+
             } catch (error) {
-                console.warn('WebSocket server setup failed:', error.message);
+                // WebSocket server setup failed - continue without it
             }
         } else {
-            console.warn('WebSocket server only supported in Node.js environment');
+            // WebSocket server only supported in Node.js environment
         }
     }
 
@@ -492,7 +484,7 @@ class RedisWASM {
             try {
                 const message = data.toString();
                 const commands = this._parseRESPCommand(message);
-                
+
                 if (commands.length > 0) {
                     const result = await this.command(...commands);
                     const response = this._formatRESPResponse(result);
@@ -503,9 +495,9 @@ class RedisWASM {
                 ws.send(errorResponse);
             }
         });
-        
+
         ws.on('error', (error) => {
-            console.error('WebSocket error:', error);
+            // WebSocket error occurred
         });
     }
 
@@ -519,7 +511,7 @@ class RedisWASM {
         // Simplified RESP parser
         const lines = message.trim().split('\r\n');
         const commands = [];
-        
+
         for (const line of lines) {
             if (line.startsWith('*')) {
                 // Array count - ignore for now
@@ -531,7 +523,7 @@ class RedisWASM {
                 commands.push(line);
             }
         }
-        
+
         return commands;
     }
 
@@ -572,7 +564,7 @@ class RedisWASM {
         try {
             await this.load();
         } catch (error) {
-            console.warn('Failed to load persisted data:', error.message);
+            // Failed to load persisted data - continue without it
         }
     }
 
@@ -586,7 +578,7 @@ class RedisWASM {
             try {
                 await this.save();
             } catch (error) {
-                console.error('Periodic persistence failed:', error.message);
+                // Periodic persistence failed - continue
             }
         }, interval);
     }
@@ -609,7 +601,7 @@ class RedisWASM {
                 const store = transaction.objectStore('data');
 
                 const putRequest = store.put({ id: 'redis-data', data, timestamp: Date.now() });
-                
+
                 putRequest.onsuccess = () => resolve();
                 putRequest.onerror = () => reject(new Error('Failed to save to IndexedDB'));
             };
@@ -667,10 +659,10 @@ class RedisWASM {
         const fs = require('fs').promises;
         const path = require('path');
         const os = require('os');
-        
+
         const dataDir = path.join(os.tmpdir(), 'redis-wasm');
         const dataFile = path.join(dataDir, 'redis-data.json');
-        
+
         try {
             await fs.mkdir(dataDir, { recursive: true });
             await fs.writeFile(dataFile, data, 'utf8');
@@ -688,9 +680,9 @@ class RedisWASM {
         const fs = require('fs').promises;
         const path = require('path');
         const os = require('os');
-        
+
         const dataFile = path.join(os.tmpdir(), 'redis-wasm', 'redis-data.json');
-        
+
         try {
             const data = await fs.readFile(dataFile, 'utf8');
             return data;

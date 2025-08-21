@@ -24,13 +24,11 @@
 /* WASM-safe dictionary operations */
 static inline dictEntry* wasm_safe_dict_next(dictIterator *iter) {
     if (!iter) {
-        printf("WASM_SAFE: Null iterator pointer\n");
         return NULL;
     }
     
     dictEntry *de = dictNext(iter);
     if (!WASM_IS_VALID_PTR(de)) {
-        printf("WASM_SAFE: Invalid dictionary entry\n");
         return NULL;
     }
     
@@ -39,7 +37,6 @@ static inline dictEntry* wasm_safe_dict_next(dictIterator *iter) {
 
 static inline void* wasm_safe_dict_get_key(dictEntry *de) {
     if (!WASM_IS_VALID_PTR(de)) {
-        printf("WASM_SAFE: Invalid dict entry for key access\n");
         return NULL;
     }
     
@@ -48,7 +45,6 @@ static inline void* wasm_safe_dict_get_key(dictEntry *de) {
 
 static inline void* wasm_safe_dict_get_val(dictEntry *de) {
     if (!WASM_IS_VALID_PTR(de)) {
-        printf("WASM_SAFE: Invalid dict entry for val access\n");
         return NULL;
     }
     

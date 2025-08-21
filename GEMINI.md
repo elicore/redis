@@ -1,4 +1,4 @@
-# Gemini Agent Instructions for Redis WASM Project
+# Agent Instructions for Redis WASM Project
 
 This document provides the necessary context and instructions for an AI agent to effectively contribute to the Redis WASM project. Your primary goal is to assist in developing, testing, and packaging Redis for WebAssembly environments, adhering to the project plan and architecture.
 

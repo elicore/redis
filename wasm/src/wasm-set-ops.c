@@ -8,7 +8,6 @@
 /* WASM-safe set operations */
 static int wasm_safe_set_type_next(setTypeIterator *si, char **str, size_t *len, int64_t *llele) {
     if (!si) {
-        printf("WASM_SAFE: Null set iterator\n");
         return -1;
     }
     
@@ -19,7 +18,6 @@ static int wasm_safe_set_type_next(setTypeIterator *si, char **str, size_t *len,
         
         *str = wasm_safe_dict_get_key(de);
         if (!*str) {
-            printf("WASM_SAFE: Failed to get key from set dict entry\n");
             return -1;
         }
         *len = sdslen(*str);
@@ -33,7 +31,6 @@ static int wasm_safe_set_type_next(setTypeIterator *si, char **str, size_t *len,
         /* Listpack access with safety checks */
         unsigned char *lp = si->subject->ptr;
         if (!lp) {
-            printf("WASM_SAFE: Null listpack in set\n");
             return -1;
         }
         
@@ -52,7 +49,6 @@ static int wasm_safe_set_type_next(setTypeIterator *si, char **str, size_t *len,
         unsigned char *vstr = lpGet(lpi, &vlen, valbuf);
         
         if (!vstr) {
-            printf("WASM_SAFE: Failed to get value from listpack\n");
             return -1;
         }
         
@@ -67,16 +63,42 @@ static int wasm_safe_set_type_next(setTypeIterator *si, char **str, size_t *len,
             *llele = -123456789; /* Not needed. Defensive. */
         }
     } else {
-        printf("WASM_SAFE: Unknown set encoding %d\n", si->encoding);
         return -1;
     }
     return si->encoding;
 }
 
 /* WASM-safe set command implementations */
+void wasm_safe_sadd_command(client *c) {
+    if (!c || c->argc < 3 || !c->argv) {
+        if (c) addReplyError(c, "ERR invalid arguments");
+        return;
+    }
+    
+    kvobj *set;
+    int j, added = 0;
+
+    set = lookupKeyWrite(c->db,c->argv[1]);
+    if (checkType(c,set,OBJ_SET)) return;
+
+    if (set == NULL) {
+        set = setTypeCreate(c->argv[2]->ptr, 0);
+        dbAdd(c->db,c->argv[1],&set);
+    }
+
+    for (j = 2; j < c->argc; j++) {
+        if (setTypeAdd(set,c->argv[j]->ptr)) added++;
+    }
+    if (added) {
+        signalModifiedKey(c,c->db,c->argv[1]);
+        notifyKeyspaceEvent(NOTIFY_SET,"sadd",c->argv[1],c->db->id);
+        server.dirty += added;
+    }
+    addReplyLongLong(c,added);
+}
+
 void wasm_safe_srem_command(client *c) {
     if (!c || c->argc < 3 || !c->argv) {
-        printf("WASM_SAFE: Invalid SREM arguments (argc=%d)\n", c ? c->argc : -1);
         if (c) addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -109,7 +131,6 @@ void wasm_safe_srem_command(client *c) {
 
 void wasm_safe_smembers_command(client *c) {
     if (!c || c->argc < 2 || !c->argv) {
-        printf("WASM_SAFE: Invalid SMEMBERS arguments (argc=%d)\n", c ? c->argc : -1);
         if (c) addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -132,7 +153,6 @@ void wasm_safe_smembers_command(client *c) {
     /* Iterate through the elements of the set using safe iteration. */
     si = setTypeInitIterator(setobj);
     if (!si) {
-        printf("WASM_SAFE: Failed to create set iterator\n");
         /* Fill response with expected number of empty values */
         for (unsigned long i = 0; i < length; i++) {
             addReplyBulkCBuffer(c, "", 0);
@@ -151,14 +171,10 @@ void wasm_safe_smembers_command(client *c) {
     setTypeReleaseIterator(si);
     
     /* Note: We can't assert length == 0 in WASM due to potential memory access failures */
-    if (length != 0) {
-        printf("WASM_SAFE: Expected length 0, remaining: %lu\n", length);
-    }
 }
 
 void wasm_safe_sismember_command(client *c) {
     if (!c || c->argc < 3 || !c->argv) {
-        printf("WASM_SAFE: Invalid SISMEMBER arguments (argc=%d)\n", c ? c->argc : -1);
         if (c) addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -176,7 +192,6 @@ void wasm_safe_sismember_command(client *c) {
 
 void wasm_safe_scard_command(client *c) {
     if (!c || c->argc < 2 || !c->argv) {
-        printf("WASM_SAFE: Invalid SCARD arguments (argc=%d)\n", c ? c->argc : -1);
         if (c) addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -191,7 +206,6 @@ void wasm_safe_scard_command(client *c) {
 
 void wasm_safe_sinter_command(client *c) {
     if (!c || c->argc < 2 || !c->argv) {
-        printf("WASM_SAFE: Invalid SINTER arguments (argc=%d)\n", c ? c->argc : -1);
         if (c) addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -244,7 +258,6 @@ void wasm_safe_sinter_command(client *c) {
     
     si = setTypeInitIterator(sets[0]);
     if (!si) {
-        printf("WASM_SAFE: Failed to create set iterator for intersection\n");
         addReply(c, shared.emptyset[c->resp]);
         zfree(sets);
         return;

@@ -32,7 +32,6 @@ static void wasm_safe_add_list_range_reply(client *c, robj *o, long start, long 
         int direction = reverse ? AL_START_TAIL : AL_START_HEAD;
         quicklistIter *iter = quicklistGetIteratorAtIdx(o->ptr, direction, from);
         if (!iter) {
-            printf("WASM_SAFE: Failed to create quicklist iterator\n");
             /* Fill with null replies for the expected range */
             for (int i = 0; i < rangelen; i++) {
                 addReplyBulkCBuffer(c, "", 0);
@@ -43,7 +42,6 @@ static void wasm_safe_add_list_range_reply(client *c, robj *o, long start, long 
         while(rangelen--) {
             quicklistEntry qe;
             if (!quicklistNext(iter, &qe)) {
-                printf("WASM_SAFE: quicklistNext failed\n");
                 addReplyBulkCBuffer(c, "", 0);
                 continue;
             }
@@ -59,7 +57,6 @@ static void wasm_safe_add_list_range_reply(client *c, robj *o, long start, long 
         /* WASM-safe listpack iteration */
         unsigned char *lp = o->ptr;
         if (!lp) {
-            printf("WASM_SAFE: Null listpack pointer\n");
             for (int i = 0; i < rangelen; i++) {
                 addReplyBulkCBuffer(c, "", 0);
             }
@@ -72,7 +69,6 @@ static void wasm_safe_add_list_range_reply(client *c, robj *o, long start, long 
 
         while(rangelen--) {
             if (!p) {
-                printf("WASM_SAFE: Null listpack position\n");
                 addReplyBulkCBuffer(c, "", 0);
                 continue;
             }
@@ -82,13 +78,11 @@ static void wasm_safe_add_list_range_reply(client *c, robj *o, long start, long 
             if (vstr) {
                 addReplyBulkCBuffer(c, vstr, vlen);
             } else {
-                printf("WASM_SAFE: Failed to get listpack value\n");
                 addReplyBulkCBuffer(c, "", 0);
             }
             p = reverse ? lpPrev(lp, p) : lpNextWithBytes(lp, p, lpbytes);
         }
     } else {
-        printf("WASM_SAFE: Unknown list encoding %d\n", o->encoding);
         for (int i = 0; i < rangelen; i++) {
             addReplyBulkCBuffer(c, "", 0);
         }
@@ -103,7 +97,6 @@ void wasm_safe_rpush_command(client *c) {
     
     /* Basic validation - RPUSH requires at least 3 args: RPUSH key value */
     if (!c || c->argc < 3 || !c->argv) {
-        printf("WASM_SAFE: Invalid RPUSH arguments (argc=%d)\n", c ? c->argc : -1);
         if (c) addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -129,7 +122,6 @@ void wasm_safe_rpush_command(client *c) {
 
 void wasm_safe_lpop_command(client *c) {
     if (!c || c->argc < 2 || !c->argv) {
-        printf("WASM_SAFE: Invalid LPOP arguments (argc=%d)\n", c ? c->argc : -1);
         if (c) addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -154,7 +146,6 @@ void wasm_safe_lpop_command(client *c) {
 
 void wasm_safe_rpop_command(client *c) {
     if (!c || c->argc < 2 || !c->argv) {
-        printf("WASM_SAFE: Invalid RPOP arguments (argc=%d)\n", c ? c->argc : -1);
         if (c) addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -179,7 +170,6 @@ void wasm_safe_rpop_command(client *c) {
 
 void wasm_safe_llen_command(client *c) {
     if (!c || c->argc < 2 || !c->argv) {
-        printf("WASM_SAFE: Invalid LLEN arguments (argc=%d)\n", c ? c->argc : -1);
         if (c) addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -191,7 +181,6 @@ void wasm_safe_llen_command(client *c) {
 
 void wasm_safe_lindex_command(client *c) {
     if (!c || !c->argv || c->argc < 3) {
-        printf("WASM_SAFE: Invalid LINDEX arguments\n");
         addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -205,7 +194,6 @@ void wasm_safe_lindex_command(client *c) {
 
     listTypeIterator *iter = listTypeInitIterator(o, index, LIST_TAIL);
     if (!iter) {
-        printf("WASM_SAFE: Failed to create list iterator\n");
         addReplyNull(c);
         return;
     }
@@ -231,7 +219,6 @@ void wasm_safe_lindex_command(client *c) {
 
 void wasm_safe_lrange_command(client *c) {
     if (!c || !c->argv || c->argc < 4) {
-        printf("WASM_SAFE: Invalid LRANGE arguments\n");
         addReplyError(c, "ERR invalid arguments");
         return;
     }
@@ -250,7 +237,6 @@ void wasm_safe_lrange_command(client *c) {
 
 void wasm_safe_lset_command(client *c) {
     if (!c || !c->argv || c->argc < 4) {
-        printf("WASM_SAFE: Invalid LSET arguments\n");
         addReplyError(c, "ERR invalid arguments");
         return;
     }

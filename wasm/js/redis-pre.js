@@ -32,38 +32,9 @@ Module.preRun.push(function() {
 Module.onRuntimeInitialized = function() {
     console.log('Redis WASM runtime initialized');
     
-    // Set up virtual file system for persistence
-    if (typeof Module.FS !== 'undefined') {
-        try {
-            // Create necessary directories
-            var dirs = ['/tmp', '/var', '/var/lib', '/var/lib/redis', '/etc', '/etc/redis'];
-            dirs.forEach(function(dir) {
-                try {
-                    Module.FS.mkdir(dir);
-                } catch (e) {
-                    // Directory might already exist
-                }
-            });
-            
-            // Create default redis.conf if needed
-            try {
-                var defaultConfig = 'save ""\n' +
-                                  'appendonly no\n' +
-                                  'protected-mode no\n' +
-                                  'bind 127.0.0.1\n' +
-                                  'port 0\n' +
-                                  'timeout 0\n' +
-                                  'databases 1\n';
-                Module.FS.writeFile('/etc/redis/redis.conf', defaultConfig);
-            } catch (e) {
-                console.warn('Could not create default redis.conf:', e.message);
-            }
-            
-            console.log('Virtual file system initialized');
-        } catch (e) {
-            console.warn('File system initialization failed:', e.message);
-        }
-    }
+    // File system disabled in this build (FILESYSTEM=0)
+    // Redis configuration will be handled in-memory through WASM functions
+    console.log('Redis WASM using in-memory configuration (no filesystem)');
     
     // Set up periodic memory monitoring
     if (typeof Module._redis_memory_usage === 'function') {
