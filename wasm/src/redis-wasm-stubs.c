@@ -5,6 +5,16 @@
 
 #include "redis-wasm-config.h"
 #include "../src/server.h"
+#include <time.h>
+
+/* Time-related stub functions - needed to fix test failures */
+void nolocks_localtime(struct tm *tmp, time_t t, time_t tz, int dst) {
+    /* Convert time_t to struct tm using standard localtime */
+    struct tm *result = localtime(&t);
+    if (result && tmp) {
+        *tmp = *result;
+    }
+}
 
 /* Replication-related stub functions */
 void replconfCommand(client *c) {

@@ -3,6 +3,10 @@
 
 /* WASM-specific configuration */
 #define REDIS_WASM 1
+#define REDIS_WASM_BUILD 1
+
+/* Enable memory debugging for diagnostic analysis */
+#define WASM_MEMORY_DEBUG 1
 #define NO_DAEMONIZE 1
 #define NO_SENTINEL 1
 #define NO_CLUSTER 1
@@ -36,6 +40,9 @@
 /* Memory limits for browser environment */
 #define DEFAULT_WASM_MEMORY_LIMIT (512*1024*1024)  /* 512MB default limit */
 #define WASM_MAX_MEMORY_LIMIT (2*1024*1024*1024)   /* 2GB maximum */
+
+/* Enable WASM memory management system */
+#define REDIS_WASM_MEMORY_OVERRIDE 1
 
 /* Disable features not available in WASM */
 #define HAVE_PROC_STAT 0

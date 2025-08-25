@@ -33,11 +33,17 @@
       "mcp__filesystem__list_directory_with_sizes",
       "mcp__memory__add_observations",
       "Bash(wasm-objdump:*)",
-      "Bash(nm:*)"
+      "Bash(nm:*)",
+      "mcp__filesystem__search_files",
+      "mcp__ide__getDiagnostics",
+      "Bash(cat:*)"
     ],
     "deny": [],
     "ask": [],
-    "defaultMode": "acceptEdits"
+    "defaultMode": "acceptEdits",
+    "additionalDirectories": [
+      "/Users/eli.cohen/dev/redis"
+    ]
   },
   "outputStyle": "default"
 }

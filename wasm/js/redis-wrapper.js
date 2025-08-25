@@ -7,7 +7,7 @@
 /**
  * Main Redis WASM class providing high-level API
  */
-let _sharedWasmModule = null;
+let _sharedWasmModule = null; // Completely disable caching for testing
 
 class RedisWASM {
     constructor() {
@@ -294,9 +294,8 @@ class RedisWASM {
         // errors due to runtime reinitialization/listener duplication.
         // Reusing the created module keeps isolation via calling `redis_init`
         // on each instance while avoiding multiple Emscripten runtimes.
-        if (_sharedWasmModule) {
-            return _sharedWasmModule;
-        }
+        // Force fresh module load to pick up latest fixes
+        _sharedWasmModule = null;
 
         try {
             let createRedisModule;

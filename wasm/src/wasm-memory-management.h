@@ -130,6 +130,7 @@ void wasm_dump_allocations(void);
 
 /* Alignment helpers */
 void* wasm_aligned_alloc(size_t alignment, size_t size);
+void wasm_aligned_free(void* ptr);
 bool wasm_is_aligned(void *ptr, size_t alignment);
 void* wasm_align_pointer(void *ptr, size_t alignment);
 
@@ -145,12 +146,21 @@ void wasm_notify_browser_memory_pressure(size_t used, size_t limit);
 #define wasm_free(ptr) wasm_free_debug(ptr, __FILE__, __LINE__)
 #endif
 
-/* Override zmalloc for Redis compatibility */
-#ifdef WASM_OVERRIDE_ZMALLOC
-#define zmalloc(size) wasm_malloc(size)
-#define zcalloc(size) wasm_calloc(1, size)
-#define zrealloc(ptr, size) wasm_realloc(ptr, size)
-#define zfree(ptr) wasm_free(ptr)
+/* Redis-compatible allocator functions */
+void* wasm_zmalloc(size_t size);
+void* wasm_zcalloc(size_t size);
+void* wasm_zrealloc(void *ptr, size_t size);
+void wasm_zfree(void *ptr);
+size_t wasm_zmalloc_size(void *ptr);
+
+/* DISABLED: zmalloc override causes regression - keep Redis's memory management intact */
+#define WASM_OVERRIDE_ZMALLOC 0
+#ifdef WASM_OVERRIDE_ZMALLOC_DISABLED_FOR_REGRESSION_FIX
+#define zmalloc(size) wasm_zmalloc(size)
+#define zcalloc(size) wasm_zcalloc(size)
+#define zrealloc(ptr, size) wasm_zrealloc(ptr, size)
+#define zfree(ptr) wasm_zfree(ptr)
+#define zmalloc_size(ptr) wasm_zmalloc_size(ptr)
 #endif
 
 #endif /* WASM_MEMORY_MANAGEMENT_H */

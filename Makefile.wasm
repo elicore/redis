@@ -24,14 +24,16 @@ EMCC_FLAGS = -O3 -s WASM=1 -s MODULARIZE=1 -s EXPORT_ES6=1 \
 
 # Exported functions
 EXPORTED_FUNCTIONS = "['_redis_init','_redis_command','_redis_cleanup','_redis_memory_usage', \
-                      '_redis_export_db','_redis_import_db','_redis_set_callback','_malloc','_free']"
+                      '_redis_export_db','_redis_import_db','_redis_set_callback','_wasm_dict_test_operations','_malloc','_free']"
 
 # Exported runtime methods (FS needed as stub for syscalls, added HEAP arrays for memory access)
 EXPORTED_RUNTIME = "['ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','setValue','getValue','writeArrayToMemory','HEAP8','HEAPU8','HEAP16','HEAPU16','HEAP32','HEAPU32','ENV','FS']"
 
 # Core Redis source files for WASM
 REDIS_WASM_SRCS = wasm/src/redis-wasm-core.c wasm/src/redis-wasm-shims.c wasm/src/redis-wasm-stubs.c \
-                  wasm/src/wasm-memory-management.c \
+                  wasm/src/wasm-memory-management.c wasm/src/wasm-memory-debug.c \
+                  wasm/src/wasm-dict-compat.c wasm/src/wasm-object-compat.c \
+                  wasm/src/wasm-dict-entry-allocator.c \
                   src/dict.c src/sds.c src/adlist.c src/quicklist.c src/listpack.c \
                   src/intset.c src/rax.c src/ziplist.c src/zipmap.c \
                   src/t_string.c src/t_list.c src/t_set.c src/t_hash.c \

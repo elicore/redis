@@ -28,111 +28,108 @@ void wasm_memory_manager_init(void) {
     memset(&g_wasm_memory_manager, 0, sizeof(wasmMemoryManager));
     
     g_wasm_memory_manager.debug_mode = 1;
-    g_wasm_memory_manager.track_allocations = 1;
+    g_wasm_memory_manager.track_allocations = 0; /* Disable tracking for now to avoid overhead */
     g_wasm_memory_manager.pressure_level = WASM_MEMORY_PRESSURE_NONE;
     g_wasm_memory_manager.allocated_blocks = NULL;
     
-    /* Initialize memory pools - create pools directly in the array to avoid pointer issues */
-    wasmMemoryPool *pool0 = wasm_pool_create(WASM_SMALL_OBJECT_SIZE, WASM_POOL_SIZE, "small");
-    wasmMemoryPool *pool1 = wasm_pool_create(WASM_MEDIUM_OBJECT_SIZE, WASM_POOL_SIZE, "medium");
-    wasmMemoryPool *pool2 = wasm_pool_create(WASM_LARGE_OBJECT_SIZE, WASM_POOL_SIZE, "large");
-    wasmMemoryPool *pool3 = wasm_pool_create(WASM_LARGE_OBJECT_SIZE * 4, WASM_POOL_SIZE / 2, "xlarge");
-    
-    if (pool0) { g_wasm_memory_manager.pools[0] = *pool0; zfree(pool0); }
-    if (pool1) { g_wasm_memory_manager.pools[1] = *pool1; zfree(pool1); }
-    if (pool2) { g_wasm_memory_manager.pools[2] = *pool2; zfree(pool2); }
-    if (pool3) { g_wasm_memory_manager.pools[3] = *pool3; zfree(pool3); }
-    
-    printf("[WASM Memory] Memory manager initialized with %d pools\n", WASM_MEMORY_POOL_COUNT);
+    /* SIMPLIFIED: Initialize basic stats only, no complex pool management */
+    printf("[WASM Memory] Memory manager initialized in safe mode (pools disabled)\n");
 }
 
 void wasm_memory_manager_cleanup(void) {
-    /* Free all tracked allocations */
+    /* Free any tracked allocations if tracking was enabled */
     wasmMemoryBlock *block = g_wasm_memory_manager.allocated_blocks;
+    int leak_count = 0;
     while (block) {
         wasmMemoryBlock *next = block->next;
+        leak_count++;
         if (g_wasm_memory_manager.debug_mode) {
             printf("[WASM Memory] Leaked block: %p (%zu bytes) from %s:%d\n", 
                    block->ptr, block->size, block->file, block->line);
         }
-        zfree(block->ptr);
-        zfree(block);
+        /* Don't free the actual memory - let Redis handle it */
+        free(block); /* Free the tracking structure only */
         block = next;
     }
     
-    /* Destroy memory pools - only free pool contents, not the pool struct itself */
-    for (int i = 0; i < WASM_MEMORY_POOL_COUNT; i++) {
-        wasmMemoryPool *pool = &g_wasm_memory_manager.pools[i];
-        if (pool->blocks) {
-            for (size_t j = 0; j < pool->pool_size; j++) {
-                if (pool->blocks[j]) {
-                    zfree(pool->blocks[j]);
-                }
-            }
-            zfree(pool->blocks);
-        }
-        printf("[WASM Memory] Destroyed pool '%s'\n", pool->name ? pool->name : "(unnamed)");
+    if (leak_count > 0) {
+        printf("[WASM Memory] Found %d tracked allocations during cleanup\n", leak_count);
     }
     
     memset(&g_wasm_memory_manager, 0, sizeof(wasmMemoryManager));
     printf("[WASM Memory] Memory manager cleaned up\n");
 }
 
-/* ========== WASM-Optimized Allocators ========== */
+/* ========== WASM-Compatible Redis Allocators ========== */
 
-void* wasm_malloc(size_t size) {
+/* WASM monitoring wrappers - these are now monitoring functions, NOT replacements for Redis zmalloc */
+void* wasm_zmalloc(size_t size) {
+    /* This function is now for monitoring only - don't call it directly */
     if (size == 0) return NULL;
     
-    /* Check memory pressure before allocation */
-    wasmMemoryPressureLevel pressure = wasm_check_memory_pressure();
-    if (pressure >= WASM_MEMORY_PRESSURE_HIGH) {
-        wasm_handle_memory_pressure(pressure);
-    }
-    
-    /* Align size to WASM requirements */
-    size_t aligned_size = WASM_ALIGN_SIZE(size);
-    
-    /* Try pool allocation first for small objects */
-    if (aligned_size <= WASM_LARGE_OBJECT_SIZE) {
-        for (int i = 0; i < WASM_MEMORY_POOL_COUNT; i++) {
-            if (aligned_size <= g_wasm_memory_manager.pools[i].block_size) {
-                void *ptr = wasm_pool_alloc(&g_wasm_memory_manager.pools[i]);
-                if (ptr) {
-                    wasm_memory_stats_update(aligned_size, 1);
-                    return ptr;
-                }
-                break;
-            }
-        }
-    }
-    
-    /* Fallback to regular zmalloc */
-    void *ptr = zmalloc(aligned_size);
+    /* Use standard malloc directly */
+    void *ptr = malloc(size);
     if (ptr) {
-        wasm_memory_stats_update(aligned_size, 1);
-        
-        /* Zero memory for safety */
-        memset(ptr, 0, aligned_size);
+        wasm_memory_stats_update(size, 1);
     } else {
         g_wasm_memory_manager.stats.allocation_failures++;
-        
-        /* Try emergency eviction and retry once */
-        wasm_trigger_eviction(WASM_EVICT_EMERGENCY);
-        ptr = zmalloc(aligned_size);
-        if (ptr) {
-            memset(ptr, 0, aligned_size);
-            wasm_memory_stats_update(aligned_size, 1);
-        }
     }
     
     return ptr;
 }
 
+void* wasm_zcalloc(size_t size) {
+    /* Monitoring wrapper only */
+    if (size == 0) return NULL;
+    void *ptr = calloc(1, size);
+    if (ptr) {
+        wasm_memory_stats_update(size, 1);
+    }
+    return ptr;
+}
+
+void* wasm_zrealloc(void *ptr, size_t size) {
+    /* Monitoring wrapper only */
+    if (!ptr) return wasm_zmalloc(size);
+    if (size == 0) {
+        wasm_zfree(ptr);
+        return NULL;
+    }
+    
+    void *new_ptr = realloc(ptr, size);
+    return new_ptr;
+}
+
+void wasm_zfree(void *ptr) {
+    /* Monitoring wrapper only */
+    if (!ptr) return;
+    free(ptr);
+}
+
+size_t wasm_zmalloc_size(void *ptr) {
+    /* WASM doesn't have malloc_size - this would break Redis if used as override */
+    if (!ptr) return 0;
+    return 0; /* Not available in WASM */
+}
+
+/* ========== WASM-Optimized Pool Allocators (for internal use) ========== */
+
+void* wasm_malloc(size_t size) {
+    /* Simplified WASM allocator - just use standard malloc */
+    if (size == 0) return NULL;
+    
+    void *ptr = malloc(size);
+    if (ptr) {
+        wasm_memory_stats_update(size, 1);
+    }
+    return ptr;
+}
+
 void* wasm_calloc(size_t num, size_t size) {
     size_t total = num * size;
-    void *ptr = wasm_malloc(total);
+    void *ptr = calloc(num, size);
     if (ptr) {
-        memset(ptr, 0, total);
+        wasm_memory_stats_update(total, 1);
     }
     return ptr;
 }
@@ -144,34 +141,13 @@ void* wasm_realloc(void *ptr, size_t size) {
         return NULL;
     }
     
-    /* For simplicity, allocate new and copy */
-    void *new_ptr = wasm_malloc(size);
-    if (new_ptr && ptr) {
-        /* We don't know the old size, so copy conservatively */
-        memcpy(new_ptr, ptr, size); /* This may copy too much or too little */
-        wasm_free(ptr);
-    }
-    
+    void *new_ptr = realloc(ptr, size);
     return new_ptr;
 }
 
 void wasm_free(void *ptr) {
     if (!ptr) return;
-    
-    /* Try pool deallocation first */
-    for (int i = 0; i < WASM_MEMORY_POOL_COUNT; i++) {
-        if ((char*)ptr >= (char*)g_wasm_memory_manager.pools[i].blocks &&
-            (char*)ptr < (char*)g_wasm_memory_manager.pools[i].blocks + 
-            (g_wasm_memory_manager.pools[i].pool_size * g_wasm_memory_manager.pools[i].block_size)) {
-            wasm_pool_free(&g_wasm_memory_manager.pools[i], ptr);
-            wasm_memory_stats_update(g_wasm_memory_manager.pools[i].block_size, 0);
-            return;
-        }
-    }
-    
-    /* Fallback to regular zfree */
-    zfree(ptr);
-    wasm_memory_stats_update(0, 0); /* We don't know the size */
+    free(ptr);
 }
 
 /* ========== Debug Allocators with Tracking ========== */
@@ -313,17 +289,32 @@ void* wasm_pool_alloc(wasmMemoryPool *pool) {
 
 void wasm_pool_free(wasmMemoryPool *pool, void *ptr) {
     if (!pool || !ptr || pool->available >= pool->pool_size) {
-        /* Pool full or invalid, use regular zfree */
-        zfree(ptr);
+        /* Pool full or invalid, use regular free */
+        wasm_zfree(ptr);
         return;
     }
     
-    /* Zero the memory before returning to pool */
-    memset(ptr, 0, pool->block_size);
+    /* Verify this pointer actually belongs to this pool */
+    bool found = false;
+    for (size_t j = pool->available; j < pool->pool_size; j++) {
+        if (pool->blocks[j] == ptr) {
+            /* Move this block to the available section */
+            /* Swap with the first used block */
+            if (j != pool->available) {
+                pool->blocks[j] = pool->blocks[pool->available];
+            }
+            pool->blocks[pool->available] = ptr;
+            pool->available++;
+            pool->used--;
+            found = true;
+            break;
+        }
+    }
     
-    pool->blocks[pool->available] = ptr;
-    pool->available++;
-    pool->used--;
+    if (!found) {
+        /* Not a pool pointer, use regular free */
+        wasm_zfree(ptr);
+    }
 }
 
 void wasm_pool_destroy(wasmMemoryPool *pool) {
@@ -421,10 +412,8 @@ wasmMemoryStats wasm_get_memory_stats(void) {
 }
 
 size_t wasm_get_used_memory(void) {
-    /* Get WASM heap usage */
-    size_t wasm_used = EM_ASM_INT({
-        return Module['HEAP8'].length;
-    });
+    /* Get WASM heap usage - simplified to avoid EM_ASM issues */
+    size_t wasm_used = 0; /* Disabled for now */
     
     return wasm_used + g_wasm_memory_manager.stats.total_allocated;
 }
@@ -524,17 +513,34 @@ void* wasm_aligned_alloc(size_t alignment, size_t size) {
         return NULL; /* Invalid alignment */
     }
     
-    size_t aligned_size = WASM_ALIGN_SIZE(size);
-    void *ptr = wasm_malloc(aligned_size + alignment - 1);
+    /* Allocate extra space for alignment and to store original pointer */
+    size_t total_size = size + alignment - 1 + sizeof(void*);
+    void *raw_ptr = wasm_malloc(total_size);
     
-    if (ptr) {
-        /* Align the pointer */
-        uintptr_t addr = (uintptr_t)ptr;
-        uintptr_t aligned_addr = (addr + alignment - 1) & ~(alignment - 1);
-        return (void*)aligned_addr;
+    if (!raw_ptr) {
+        return NULL;
     }
     
-    return NULL;
+    /* Calculate aligned address, leaving space for storing the original pointer */
+    uintptr_t raw_addr = (uintptr_t)raw_ptr;
+    uintptr_t aligned_addr = (raw_addr + sizeof(void*) + alignment - 1) & ~(alignment - 1);
+    void *aligned_ptr = (void*)aligned_addr;
+    
+    /* Store the original pointer just before the aligned pointer */
+    void **ptr_slot = (void**)aligned_ptr - 1;
+    *ptr_slot = raw_ptr;
+    
+    return aligned_ptr;
+}
+
+void wasm_aligned_free(void* ptr) {
+    if (!ptr) return;
+    
+    /* Retrieve the original pointer stored just before the aligned pointer */
+    void **ptr_slot = (void**)ptr - 1;
+    void *raw_ptr = *ptr_slot;
+    
+    wasm_free(raw_ptr);
 }
 
 bool wasm_is_aligned(void *ptr, size_t alignment) {
@@ -598,4 +604,20 @@ static void wasm_memory_stats_update(size_t size, int allocating) {
     
     /* Update fragmentation ratio */
     g_wasm_memory_manager.stats.fragmentation_ratio = wasm_get_fragmentation_ratio();
+}
+
+/* Calculate memory pressure level based on current usage */
+static wasmMemoryPressureLevel wasm_calculate_pressure_level(void) {
+    size_t used = g_wasm_memory_manager.stats.total_allocated;
+    size_t limit = WASM_DEFAULT_MAX_MEMORY; /* Default 64MB limit */
+    
+    if (used > limit * 0.90) {
+        return WASM_MEMORY_PRESSURE_CRITICAL;
+    } else if (used > limit * 0.75) {
+        return WASM_MEMORY_PRESSURE_HIGH;
+    } else if (used > limit * 0.50) {
+        return WASM_MEMORY_PRESSURE_MEDIUM;
+    } else {
+        return WASM_MEMORY_PRESSURE_NONE;
+    }
 }
