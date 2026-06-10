@@ -609,7 +609,7 @@ static void wasm_memory_stats_update(size_t size, int allocating) {
 /* Calculate memory pressure level based on current usage */
 static wasmMemoryPressureLevel wasm_calculate_pressure_level(void) {
     size_t used = g_wasm_memory_manager.stats.total_allocated;
-    size_t limit = WASM_DEFAULT_MAX_MEMORY; /* Default 64MB limit */
+    size_t limit = 67108864; /* Default 64MB limit */
     
     if (used > limit * 0.90) {
         return WASM_MEMORY_PRESSURE_CRITICAL;

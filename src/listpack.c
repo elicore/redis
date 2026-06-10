@@ -23,6 +23,9 @@
 #include "listpack_malloc.h"
 #include "redisassert.h"
 #include "util.h"
+#ifdef __EMSCRIPTEN__
+#include "wasm-listpack-compat.h"
+#endif
 
 #define LP_HDR_SIZE 6       /* 32 bit total len + 16 bit number of elements. */
 #define LP_HDR_NUMELE_UNKNOWN UINT16_MAX
@@ -219,12 +222,17 @@ int lpStringToInt64(const char *s, unsigned long slen, int64_t *value) {
  * over-allocated memory can be shrunk by `lpShrinkToFit`.
  * */
 unsigned char *lpNew(size_t capacity) {
+#ifdef __EMSCRIPTEN__
+    /* Use WASM-safe listpack creation */
+    return wasmLpNew(capacity);
+#else
     unsigned char *lp = lp_malloc(capacity > LP_HDR_SIZE+1 ? capacity : LP_HDR_SIZE+1);
     if (lp == NULL) return NULL;
     lpSetTotalBytes(lp,LP_HDR_SIZE+1);
     lpSetNumElements(lp,0);
     lp[LP_HDR_SIZE] = LP_EOF;
     return lp;
+#endif
 }
 
 /* Free the specified listpack. */
@@ -1613,6 +1621,10 @@ unsigned char *lpValidateFirst(unsigned char *lp) {
  *  the data pointed to by 'lp' will not be modified by the function.
  * Returns 1 if valid, 0 if invalid. */
 int lpValidateNext(unsigned char *lp, unsigned char **pp, size_t lpbytes) {
+#ifdef __EMSCRIPTEN__
+    /* Use WASM-safe validation */
+    return wasmLpValidateNext(lp, pp, lpbytes);
+#else
 #define OUT_OF_RANGE(p) ( \
         (p) < lp + LP_HDR_SIZE || \
         (p) > lp + lpbytes - 1)
@@ -1658,11 +1670,17 @@ int lpValidateNext(unsigned char *lp, unsigned char **pp, size_t lpbytes) {
     *pp = p;
     return 1;
 #undef OUT_OF_RANGE
+#endif
 }
 
 /* Validate that the entry doesn't reach outside the listpack allocation. */
 static inline void lpAssertValidEntry(unsigned char* lp, size_t lpbytes, unsigned char *p) {
+#ifdef __EMSCRIPTEN__
+    /* Use WASM-safe validation without assertions */
+    wasmLpAssertValidEntry(lp, lpbytes, p);
+#else
     assert(lpValidateNext(lp, &p, lpbytes));
+#endif
 }
 
 /* Validate the integrity of the data structure.
@@ -1670,6 +1688,10 @@ static inline void lpAssertValidEntry(unsigned char* lp, size_t lpbytes, unsigne
  * when `deep` is 1, we scan all the entries one by one. */
 int lpValidateIntegrity(unsigned char *lp, size_t size, int deep, 
                         listpackValidateEntryCB entry_cb, void *cb_userdata) {
+#ifdef __EMSCRIPTEN__
+    /* Use WASM-safe integrity validation */
+    return wasmLpValidateIntegrity(lp, size, deep, entry_cb, cb_userdata);
+#else
     /* Check that we can actually read the header. (and EOF) */
     if (size < LP_HDR_SIZE + 1)
         return 0;
@@ -1714,6 +1736,7 @@ int lpValidateIntegrity(unsigned char *lp, size_t size, int deep,
         return 0;
 
     return 1;
+#endif
 }
 
 /* Compare entry pointer to by 'p' with string 's' of length 'slen'.

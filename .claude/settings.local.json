@@ -36,7 +36,13 @@
       "Bash(nm:*)",
       "mcp__filesystem__search_files",
       "mcp__ide__getDiagnostics",
-      "Bash(cat:*)"
+      "Bash(cat:*)",
+      "Bash(/dev/null)",
+      "Bash(python3:*)",
+      "Bash(gcc:*)",
+      "Bash(./test_phase_6_2)",
+      "Bash(./test_phase_6_2_wasm:*)",
+      "Bash(emmake make:*)"
     ],
     "deny": [],
     "ask": [],

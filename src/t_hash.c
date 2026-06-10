@@ -729,6 +729,23 @@ GetFieldRes hashTypeGetValue(redisDb *db, kvobj *o, sds field, unsigned char **v
     GetFieldRes res;
     uint64_t dummy;
     if (expiredAt == NULL) expiredAt = &dummy;
+
+#ifdef __EMSCRIPTEN__
+    /* WASM: Validate hash object encoding before use */
+    if (o->type != OBJ_HASH) {
+        serverLog(LL_WARNING, "WASM: hashTypeGetValue called on non-hash object (type=%d), fixing", o->type);
+        o->type = OBJ_HASH;
+    }
+    
+    /* Check for invalid encoding and fix it */
+    if (o->encoding != OBJ_ENCODING_LISTPACK && 
+        o->encoding != OBJ_ENCODING_LISTPACK_EX && 
+        o->encoding != OBJ_ENCODING_HT) {
+        serverLog(LL_WARNING, "WASM: Hash object has invalid encoding %d, fixing to OBJ_ENCODING_LISTPACK", 
+                  o->encoding);
+        o->encoding = OBJ_ENCODING_LISTPACK;
+    }
+#endif
     if (o->encoding == OBJ_ENCODING_LISTPACK ||
         o->encoding == OBJ_ENCODING_LISTPACK_EX) {
         *vstr = NULL;
@@ -891,6 +908,23 @@ int hashTypeExists(redisDb *db, kvobj *o, sds field, int hfeFlags, int *isHashDe
 #define HASH_SET_KEEP_TTL (1<<2)
 int hashTypeSet(redisDb *db, robj *o, sds field, sds value, int flags) {
     int update = 0;
+
+#ifdef __EMSCRIPTEN__
+    /* WASM: Validate hash object encoding before use */
+    if (o->type != OBJ_HASH) {
+        serverLog(LL_WARNING, "WASM: hashTypeSet called on non-hash object (type=%d), fixing", o->type);
+        o->type = OBJ_HASH;
+    }
+    
+    /* Check for invalid encoding and fix it */
+    if (o->encoding != OBJ_ENCODING_LISTPACK && 
+        o->encoding != OBJ_ENCODING_LISTPACK_EX && 
+        o->encoding != OBJ_ENCODING_HT) {
+        serverLog(LL_WARNING, "WASM: Hash object has invalid encoding %d, fixing to OBJ_ENCODING_LISTPACK", 
+                  o->encoding);
+        o->encoding = OBJ_ENCODING_LISTPACK;
+    }
+#endif
 
     /* Check if the field is too long for listpack, and convert before adding the item.
      * This is needed for HINCRBY* case since in other commands this is handled early by

@@ -13,6 +13,10 @@
  * that Redis assumes for dictionary entries with pointer encoding.
  */
 
+/* Forward declarations */
+dictEntry* wasm_dictEntryAlloc(void);
+void wasm_dictEntryFree(dictEntry *entry);
+
 /* Dictionary entry allocation functions for WASM compatibility */
 /* Note: The original dict.c does inline allocation, so we provide
  * these functions for external modules that need aligned allocation */

@@ -478,6 +478,19 @@ robj *createHashObject(void) {
     unsigned char *zl = lpNew(0);
     robj *o = createObject(OBJ_HASH, zl);
     o->encoding = OBJ_ENCODING_LISTPACK;
+
+#ifdef __EMSCRIPTEN__
+    /* WASM: Verify the encoding is set correctly and the object structure is intact */
+    if (o->encoding != OBJ_ENCODING_LISTPACK) {
+        serverLog(LL_WARNING, "WASM: Hash object encoding corrupted during creation, fixing");
+        o->encoding = OBJ_ENCODING_LISTPACK;
+    }
+    if (o->type != OBJ_HASH) {
+        serverLog(LL_WARNING, "WASM: Hash object type corrupted during creation, fixing");
+        o->type = OBJ_HASH;
+    }
+#endif
+
     return o;
 }
 

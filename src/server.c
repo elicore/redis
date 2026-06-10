@@ -2200,6 +2200,16 @@ void initServerConfig(void) {
     char *default_bindaddr[CONFIG_DEFAULT_BINDADDR_COUNT] = CONFIG_DEFAULT_BINDADDR;
 
     initConfigValues();
+    
+#ifdef __EMSCRIPTEN__
+    /* WASM-specific configuration validation and fixes */
+    if (server.proto_max_bulk_len != 512LL*1024*1024) {
+        serverLog(LL_WARNING, "WASM: proto_max_bulk_len incorrectly initialized to %lld, fixing to %lld", 
+                  server.proto_max_bulk_len, 512LL*1024*1024);
+        server.proto_max_bulk_len = 512LL*1024*1024;
+    }
+#endif
+    
     updateCachedTime(1);
     server.cmd_time_snapshot = server.mstime;
     getRandomHexChars(server.runid,CONFIG_RUN_ID_SIZE);

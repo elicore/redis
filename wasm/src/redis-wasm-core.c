@@ -158,6 +158,21 @@ static int wasm_redis_server_init(void) {
     server.configfile = NULL;
     server.executable = NULL;
     server.exec_argv = NULL;
+    
+    /* FIX: Initialize proto_max_bulk_len to proper default value (512MB) */
+    server.proto_max_bulk_len = 512ll * 1024 * 1024;
+    
+    /* FIX: Initialize hash configuration values to proper defaults */
+    server.hash_max_listpack_entries = 512;    /* Default from config.c:3251 */
+    server.hash_max_listpack_value = 64;       /* Default from config.c:3258 */
+    
+    /* FIX: Initialize other missing listpack configuration values */
+    server.set_max_intset_entries = 512;       /* Default from config.c:3253 */  
+    server.set_max_listpack_entries = 128;     /* Default from config.c:3254 */
+    server.set_max_listpack_value = 64;        /* Default from config.c:3255 */
+    server.zset_max_listpack_entries = 128;    /* Default from config.c:3256 */
+    server.zset_max_listpack_value = 64;       /* Default from config.c:3260 */
+    
     server.replid[0] = '\0';
     server.replid2[0] = '\0';
     server.master_repl_offset = 0;
@@ -1578,4 +1593,110 @@ int redis_import_db(const char* data) {
 EMSCRIPTEN_KEEPALIVE
 void redis_set_callback(void* callback) {
     UNUSED(callback);
+}
+
+EMSCRIPTEN_KEEPALIVE
+long long redis_config_get_proto_max_bulk_len() {
+    return server.proto_max_bulk_len;
+}
+
+EMSCRIPTEN_KEEPALIVE
+void redis_config_debug() {
+    printf("DEBUG: server.proto_max_bulk_len = %lld\n", server.proto_max_bulk_len);
+    printf("DEBUG: Expected value = %lld (512MB)\n", 512ll*1024*1024);
+    printf("DEBUG: Values match: %s\n", 
+           (server.proto_max_bulk_len == 512ll*1024*1024) ? "YES" : "NO");
+    printf("DEBUG: Value in bytes: %lld bytes\n", server.proto_max_bulk_len);
+    printf("DEBUG: Value in MB: %.2f MB\n", (double)server.proto_max_bulk_len / (1024.0 * 1024.0));
+}
+
+EMSCRIPTEN_KEEPALIVE
+void redis_debug_hash_encoding() {
+    printf("=== Hash Encoding Debug ===\n");
+    printf("OBJ_ENCODING_LISTPACK = %d\n", OBJ_ENCODING_LISTPACK);
+    printf("OBJ_ENCODING_LISTPACK_EX = %d\n", OBJ_ENCODING_LISTPACK_EX);
+    printf("OBJ_ENCODING_HT = %d\n", OBJ_ENCODING_HT);
+    
+    // Check hash configuration values
+    printf("Hash configuration values:\n");
+    printf("  hash_max_listpack_entries = %zu\n", server.hash_max_listpack_entries);
+    printf("  hash_max_listpack_value = %zu\n", server.hash_max_listpack_value);
+    
+    // Create a hash object and check its encoding
+    robj *hash_obj = createHashObject();
+    printf("After createHashObject():\n");
+    printf("  Object type: %d (should be %d for OBJ_HASH)\n", hash_obj->type, OBJ_HASH);
+    printf("  Object encoding: %d (should be %d for OBJ_ENCODING_LISTPACK)\n", hash_obj->encoding, OBJ_ENCODING_LISTPACK);
+    printf("  Object ptr: %p\n", hash_obj->ptr);
+    printf("  Object refcount: %d\n", hash_obj->refcount);
+    
+    // Check field and value sizes
+    sds testfield = sdsnew("testfield");
+    sds testvalue = sdsnew("testvalue"); 
+    printf("\nField/Value sizes:\n");
+    printf("  testfield length: %zu (limit: %zu)\n", sdslen(testfield), server.hash_max_listpack_value);
+    printf("  testvalue length: %zu (limit: %zu)\n", sdslen(testvalue), server.hash_max_listpack_value);
+    printf("  Should convert to HT: %s\n", 
+           (sdslen(testfield) > server.hash_max_listpack_value || sdslen(testvalue) > server.hash_max_listpack_value) ? "YES" : "NO");
+    
+    // Try to set a field
+    printf("\nTesting hashTypeSet...\n");
+    int result = hashTypeSet(&server.db[0], hash_obj, testfield, testvalue, HASH_SET_COPY);
+    printf("hashTypeSet result: %d\n", result);
+    
+    printf("After hashTypeSet():\n");
+    printf("  Object encoding: %d (should still be %d)\n", hash_obj->encoding, OBJ_ENCODING_LISTPACK);
+    
+    // Now test a real HSET command
+    printf("\n--- Testing Real HSET Command ---\n");
+    client *c = createWasmClient();
+    if (!c) {
+        printf("Failed to create client\n");
+    } else {
+        // Set up HSET command: HSET myhash field1 value1 
+        c->argc = 4;
+        c->argv = zmalloc(sizeof(robj*) * 4);
+        c->argv[0] = createStringObject("HSET", 4);
+        c->argv[1] = createStringObject("myhash", 6); 
+        c->argv[2] = createStringObject("field1", 6);
+        c->argv[3] = createStringObject("value1", 6);
+        
+        printf("Executing HSET myhash field1 value1...\n");
+        
+        // Look up the command 
+        struct redisCommand *cmd = lookupCommand(c->argv, c->argc);
+        if (cmd) {
+            printf("Found HSET command, executing...\n");
+            
+            // Check if hash exists before
+            robj *existing = lookupKeyRead(c->db, c->argv[1]);
+            if (existing) {
+                printf("Hash exists before HSET: type=%d, encoding=%d\n", 
+                       existing->type, existing->encoding);
+            } else {
+                printf("No existing hash found\n");
+            }
+            
+            // Execute the command - this should trigger the panic
+            printf("About to call cmd->proc(c)...\n");
+            cmd->proc(c);
+            printf("HSET command completed successfully!\n");
+            
+            // Check hash after command
+            robj *result_hash = lookupKeyRead(c->db, c->argv[1]);
+            if (result_hash) {
+                printf("Hash after HSET: type=%d, encoding=%d\n", 
+                       result_hash->type, result_hash->encoding);
+            }
+        } else {
+            printf("HSET command not found!\n");
+        }
+        
+        freeWasmClient(c);
+    }
+    
+    sdsfree(testfield);
+    sdsfree(testvalue);
+    decrRefCount(hash_obj);
+    printf("=== Hash Encoding Debug Complete ===\n");
 }
